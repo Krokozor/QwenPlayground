@@ -988,7 +988,17 @@ public static class Program
             {
                 if (ctx.Request.HttpMethod == "GET")
                 {
-                    WriteJsonResponse(ctx, MonitorConfig);
+                    var currentConfig = MonitorConfig;
+                    if (currentConfig is null)
+                    {
+                        // Настройки ещё не загружены (редко: запрос до инициализации) — явно,
+                        // а не null в теле ответа.
+                        WriteJsonResponse(ctx, new { ok = false, message = "config not loaded" });
+                    }
+                    else
+                    {
+                        WriteJsonResponse(ctx, currentConfig);
+                    }
                 }
                 else if (ctx.Request.HttpMethod == "POST")
                 {

@@ -17,7 +17,7 @@ public sealed class CSharpDiagnosticsTool : AgentTool
     public string Severity { get; set; } = "warning";
 
     [ToolParameter("Optional: only projects whose name contains this substring (e.g. 'Core').")]
-    public string ProjectFilter { get; set; }
+    public string? ProjectFilter { get; set; }
 
     public override async Task<string> ExecuteAsync(ToolContext context, CancellationToken cancellationToken)
     {

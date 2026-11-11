@@ -445,14 +445,16 @@ public sealed class RebuildSelfTool : AgentTool
         // владелец добавит ProjectReference — pre-check сам подхватит новый проект.
         var appProject = solution.Projects.FirstOrDefault(p =>
             string.Equals(p.FilePath, SelfBuildPaths.AppProject, StringComparison.OrdinalIgnoreCase));
+        var appPath = appProject?.FilePath;
         IEnumerable<Microsoft.CodeAnalysis.Project> targets;
-        if (appProject is null)
+        if (appProject is null || appPath is null)
         {
-            targets = solution.Projects; // консервативно: App в солюшене не найден — всё
+            // Консервативно: App в солюшене не найден (или in-memory, без FilePath) — всё.
+            targets = solution.Projects;
         }
         else
         {
-            var graph = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { appProject.FilePath };
+            var graph = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { appPath };
             var queue = new Queue<Microsoft.CodeAnalysis.Project>();
             queue.Enqueue(appProject);
             while (queue.Count > 0)
@@ -461,13 +463,15 @@ public sealed class RebuildSelfTool : AgentTool
                 foreach (var reference in current.ProjectReferences)
                 {
                     var referenced = solution.GetProject(reference.ProjectId);
-                    if (referenced is not null && graph.Add(referenced.FilePath))
+                    var referencedPath = referenced?.FilePath;
+                    // In-memory проект (без FilePath) в граф по путям не входит — пропускаем.
+                    if (referenced is not null && referencedPath is not null && graph.Add(referencedPath))
                     {
                         queue.Enqueue(referenced);
                     }
                 }
             }
-            targets = solution.Projects.Where(p => graph.Contains(p.FilePath));
+            targets = solution.Projects.Where(p => p.FilePath is not null && graph.Contains(p.FilePath));
         }
 
         foreach (var project in targets)

@@ -153,10 +153,10 @@ public static class CSharpSessionTrack
         var names = new List<string>();
         foreach (var el in doc.Descendants("Project"))
         {
-            var name = (string)el.Attribute("Name");
+            string? name = el.Attribute("Name")?.Value;
             if (string.IsNullOrWhiteSpace(name))
             {
-                var p = (string)el.Attribute("Path");
+                string? p = el.Attribute("Path")?.Value;
                 name = p is null ? null : Path.GetFileNameWithoutExtension(p);
             }
             if (!string.IsNullOrWhiteSpace(name)) names.Add(name);
