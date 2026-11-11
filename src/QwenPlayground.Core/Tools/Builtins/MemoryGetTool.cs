@@ -37,7 +37,7 @@ public sealed class MemoryGetTool : AgentTool
         }
         else
         {
-            builder.AppendLine("Classification: pending (recall works by text until then)");
+            builder.AppendLine("Classification: pending — not recalled until the background classifier assigns its layers (single path: accumulate → classify → recall).");
         }
         builder.AppendLine("Content:");
         builder.Append(item.Content);

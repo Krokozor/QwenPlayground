@@ -37,54 +37,21 @@ public sealed class MemoryRecallTests : IDisposable
         Assert.True(both > categoriesOnly);
     }
 
+    /// <summary>
+    /// Ядро фикса: неклассифицированные факты в реколл НЕ попадают. Единый механизм
+    /// «копим → классифицируем → реколлим» — неслоёные всплывают сами сразу после
+    /// классификации фоновым воркером; текстового фолбэка в реколле нет (поиск по тексту —
+    /// отдельный режим, MemorySearch.ByText).
+    /// </summary>
     [Fact]
-    public void ScoreText_UsesDiceCoefficient()
-    {
-        Assert.Equal(1.0, MemoryRecall.ScoreText("foo bar", "bar foo"), 6);
-        Assert.Equal(0.0, MemoryRecall.ScoreText("foo", "bar baz"), 6);
-        Assert.True(MemoryRecall.ScoreText("персистентность памяти", "персистентность и память") > 0.2);
-    }
-
-    [Fact]
-    public async Task RecallAsync_ProbeDown_FallsBackToTextOverlap()
+    public async Task RecallAsync_SkipsUnclassifiedItems()
     {
         var store = new MemoryStore(_dir);
-        store.Add("foo bar baz", source: "compaction");
+        store.Add("foo bar baz", source: "compaction"); // без слоёв
 
-        // Порт 1 — соединение отбрасывается мгновенно; ClassifyAsync фолбэчится на пустые слои,
-        // реколл скорит по тексту.
-        var hits = await MemoryRecall.RecallAsync("foo", store, "http://127.0.0.1:1", topX: 3, minScore: 0.05);
+        var hits = await MemoryRecall.RecallAsync("foo", store, "http://127.0.0.1:1", topX: 3, minScore: 0.0);
 
-        Assert.Single(hits);
-        Assert.Equal("foo bar baz", hits[0].Item.Content);
-    }
-
-    [Fact]
-    public async Task RecallAsync_ReturnsTopX_OrderedByScore()
-    {
-        var store = new MemoryStore(_dir);
-        store.Add("alpha beta gamma", source: "compaction");
-        store.Add("delta epsilon", source: "compaction");
-        store.Add("omega", source: "compaction");
-
-        var hits = await MemoryRecall.RecallAsync("alpha beta", store, "http://127.0.0.1:1", topX: 2, minScore: 0.0);
-
-        Assert.Equal(2, hits.Count);
-        Assert.Equal("alpha beta gamma", hits[0].Item.Content);
-    }
-
-    [Fact]
-    public async Task RecallAsync_RerankProbeDown_FallsBackToPass1()
-    {
-        var store = new MemoryStore(_dir);
-        store.Add("foo bar baz", source: "compaction");
-
-        // Порт 1 отказывает мгновенно: rerank (SecondPass) падает → откат к pass 1.
-        var hits = await MemoryRecall.RecallAsync(
-            "foo", store, "http://127.0.0.1:1", topX: 3, minScore: 0.05, rerank: true);
-
-        Assert.Single(hits);
-        Assert.Equal("foo bar baz", hits[0].Item.Content);
+        Assert.Empty(hits);
     }
 
     public void Dispose()

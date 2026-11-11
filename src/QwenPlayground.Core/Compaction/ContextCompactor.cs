@@ -86,11 +86,14 @@ public static class ContextCompactor
         return chars + 8;
     }
 
-    // Транскрипт суммаризации не должен переполнять окно модели.
-    private const int DefaultCap = 2000;
-
-    /// <summary>Текстовый транскрипт сегмента: ### роль, [thoughts], [call name(args)] — для суммаризации и извлечения памяти.</summary>
-    public static string BuildTranscript(IReadOnlyList<ChatMessage> messages, int endExclusive, int cap = DefaultCap)
+    /// <summary>
+    /// Текстовый транскрипт сегмента: ### роль, [thoughts], [call name(args)] — для суммаризации
+    /// и извлечения памяти. Контент сообщений (thoughts/content) НЕ обрезается: транскрипт —
+    /// проекция того, что уже лежит в контексте (без системных токенов), переполнить окно
+    /// суммаризатора не может; размер суммаризации управляет keepRatio (доля контекста), а не
+    /// по-сообщенная обрезка (обрезанный хвост может быть ценен — мы этого не знаем).
+    /// </summary>
+    public static string BuildTranscript(IReadOnlyList<ChatMessage> messages, int endExclusive)
     {
         var transcript = new StringBuilder();
         for (var i = 0; i < endExclusive && i < messages.Count; i++)
@@ -106,11 +109,11 @@ public static class ContextCompactor
             }
             if (message.Reasoning is { Length: > 0 } reasoning)
             {
-                transcript.Append("[thoughts] ").Append(Cap(reasoning, cap)).Append('\n');
+                transcript.Append("[thoughts] ").Append(reasoning).Append('\n');
             }
             if (message.Content.Length > 0)
             {
-                transcript.Append(Cap(message.Content, cap)).Append('\n');
+                transcript.Append(message.Content).Append('\n');
             }
             if (message.ToolCalls is not null)
             {
@@ -123,7 +126,4 @@ public static class ContextCompactor
         }
         return transcript.ToString();
     }
-
-    private static string Cap(string text, int limit) =>
-        text.Length <= limit ? text : text[..limit] + $"\n... (+{text.Length - limit} chars)";
 }

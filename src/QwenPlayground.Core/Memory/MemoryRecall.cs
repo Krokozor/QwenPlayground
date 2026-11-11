@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using QwenPlayground.Core.Probes;
 using QwenPlayground.Core.Settings;
 
@@ -8,12 +7,19 @@ namespace QwenPlayground.Core.Memory;
 public sealed record MemoryHit(MemoryItem Item, double Score);
 
 /// <summary>
-/// Ассоциативный реколл без эмбеддингов — две фазы (как NekoBot SearchSemanticRequest):
-/// 1) вектор диалога классифицируется пробой компаньон-модели (это и есть наш аналог embedding),
-///    каждый факт скорится overlap'ом гистограмм (категории 0.7 + эмодзи 0.3), без слоёв —
-///    текстовым overlap'ом (Dice); берутся Top-X выше порога;
-/// 2) rerank (аналог reranker'а): та же модель выбирает из Top-X самые релевантные диалогу
-///    (multichoice с опцией None) — снимает зависимость от порога и переупорядочивает.
+/// Ассоциативный реколл без эмбеддингов — ДВЕ фазы, ОБА строго по классификации
+/// (как NekoBot SearchSemanticRequest). Единый механизм работы с памятью: копим факты
+/// → классифицируем (слои, фоновый flush-воркер) → реколлим. В реколл попадают ТОЛЬКО
+/// классифицированные факты (HasSemanticLayers); неклассифицированные не реколлятся
+/// вовсе — они всплывают сами сразу после классификации. Текстового фолбэка в реколле
+/// НЕТ (был Dice — убран): поиск по тексту это отдельный режим (MemorySearch), а не
+/// реколл.
+/// 1) вектор диалога классифицируется пробой компаньон-модели (аналог embedding),
+///    каждый классифицированный факт скорится overlap'ом гистограмм (категории 0.7 +
+///    эмодзи 0.3); берутся Top-X выше порога;
+/// 2) rerank (аналог reranker'а): та же модель выбирает из Top-X самые релевантные
+///    диалогу (multichoice с опцией None) — снимает зависимость от порога и
+///    переупорядочивает.
 /// Один и тот же LLM выступает и embedding'ом, и reranker'ом, а запрос задаётся напрямую.
 /// </summary>
 public static class MemoryRecall
@@ -34,9 +40,16 @@ public static class MemoryRecall
 
         foreach (var item in store.List())
         {
-            var score = item.HasSemanticLayers
-                ? ScoreSemantic(queryLayers, item.CategoryLayers, item.EmojiLayers)
-                : ScoreText(dialogueContext, item.Content);
+            // Единый механизм работы с памятью: копим → классифицируем → реколлим.
+            // В реколл попадают ТОЛЬКО классифицированные факты (HasSemanticLayers).
+            // Неслоёные пропускаем: они реколлятся сами сразу после классификации
+            // фоновым flush-воркером (MemoryClassifier). Текстового фолбэка в реколле
+            // нет — поиск по тексту это отдельный режим (MemorySearch.ByText), не реколл.
+            if (!item.HasSemanticLayers)
+            {
+                continue;
+            }
+            var score = ScoreSemantic(queryLayers, item.CategoryLayers, item.EmojiLayers);
             if (score >= minScore)
             {
                 hits.Add(new MemoryHit(item, score));
@@ -123,24 +136,4 @@ public static class MemoryRecall
         return querySum > 0 ? sum / querySum : 0;
     }
 
-    /// <summary>Текстовый overlap (Dice по токенам) — фолбэк для фактов без семантических слоёв.</summary>
-    public static double ScoreText(string query, string content)
-    {
-        var a = Tokenize(query);
-        var b = Tokenize(content);
-        if (a.Count == 0 || b.Count == 0)
-        {
-            return 0;
-        }
-        var bSet = b.ToHashSet();
-        var intersection = a.Count(token => bSet.Contains(token));
-        return 2.0 * intersection / (a.Count + b.Count);
-    }
-
-    private static readonly Regex TokenPattern = new("[^\\p{L}\\p{N}]+", RegexOptions.Compiled);
-
-    private static List<string> Tokenize(string text) =>
-        TokenPattern.Split((text ?? string.Empty).ToLowerInvariant())
-            .Where(t => t.Length > 0)
-            .ToList();
 }
