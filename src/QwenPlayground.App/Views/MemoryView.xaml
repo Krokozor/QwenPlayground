@@ -268,6 +268,59 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
+
+            <!-- ── Ручной поиск (режимы #1 текст / #2 параметры) — отдельный от реколла ── -->
+            <TextBlock Text="Ручной поиск" FontWeight="Bold" FontSize="12" Margin="0,16,0,4" />
+            <TextBlock Text="Детерминированный поиск без LLM: по подстроке в тексте или по порогам классификатора. Не ранжирует и не «всплывает» — просто находит совпадения."
+                       FontSize="10" Foreground="{StaticResource DimBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+            <TextBlock Text="Поиск по тексту (подстрока)" FontSize="11" Foreground="{StaticResource DimBrush}" />
+            <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                     Margin="0,4,0,4" FontSize="12" />
+            <Button Content="Найти по тексту" Command="{Binding SearchByTextCommand}"
+                    Padding="8,4" HorizontalAlignment="Left" Margin="0,0,0,6" />
+
+            <!-- Поиск фильтрует список фактов справа (вкладка «Факты»); сброс — кнопка ниже -->
+
+            <TextBlock Text="Поиск по параметрам классификатора (категория + порог 0..1)"
+                       FontSize="11" Foreground="{StaticResource DimBrush}" TextWrapping="Wrap" Margin="0,10,0,0" />
+            <!-- [селектор категории][добавить] -->
+            <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
+                <ComboBox ItemsSource="{Binding CategoryOptions}" SelectedItem="{Binding SelectedCategory}"
+                          DisplayMemberPath="Display" Width="160" />
+                <Button Content="Добавить" Command="{Binding AddParamRowCommand}"
+                        Margin="6,0,0,0" Padding="8,2" />
+            </StackPanel>
+            <!-- строки: [ключ][инпут значения][x] — Grid: категория растягивается (эллипсис),
+                 инпут фикс, кнопка Auto — чтобы «x» не съелась узкой колонкой -->
+            <ItemsControl ItemsSource="{Binding ParamRows}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Margin="0,2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="56" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding Display}" FontSize="11" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBox Grid.Column="1" Text="{Binding Threshold, UpdateSourceTrigger=PropertyChanged}"
+                                     Margin="6,0,0,0" FontSize="11" />
+                            <Button Grid.Column="2" Content="x" Margin="6,0,0,0" Padding="6,2"
+                                    Command="{Binding DataContext.RemoveParamRowCommand,
+                                                RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                    CommandParameter="{Binding}" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Button Content="Найти по параметрам" Command="{Binding SearchByParametersCommand}"
+                    Padding="8,4" HorizontalAlignment="Left" Margin="0,6,0,6" />
+
+            <!-- Сброс активного поиска: возвращает полный список фактов справа -->
+            <Button Content="Сбросить поиск" Command="{Binding ClearSearchCommand}"
+                    Padding="8,4" HorizontalAlignment="Left" Margin="0,4,0,0"
+                    Visibility="{Binding IsSearchActive, Converter={StaticResource BoolToVisibility}}" />
         </StackPanel>
 
         <Rectangle Grid.Row="1" Grid.Column="1" Fill="{StaticResource BorderBrush}" Margin="0,0,14,0" />

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -52,6 +53,31 @@ public partial class MemoryViewModel : ObservableObject
 
     [ObservableProperty]
     private ObservableCollection<RecallHitView> _recallHits = new();
+
+    // ── Ручной поиск (режимы #1 текст / #2 параметры) — ФИЛЬТРУЕТ список фактов справа ──
+
+    [ObservableProperty]
+    private string _searchText = string.Empty;
+
+    // Активный фильтр списка фактов: null — показаны все; иначе — только совпадения.
+    // Поиск (#1 текст / #2 параметры) устанавливает фильтр, «Сбросить» — снимает.
+    private Func<MemoryItem, bool>? _searchFilter;
+
+    [ObservableProperty]
+    private bool _isSearchActive;
+
+    // Селектор категорий для #2: источник — словарь классификатора (MemoryCategories.Names).
+    public IReadOnlyList<CategoryOption> CategoryOptions { get; } =
+        MemoryCategories.Names
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => new CategoryOption(kv.Key, kv.Value))
+            .ToList();
+
+    [ObservableProperty]
+    private CategoryOption? _selectedCategory;
+
+    [ObservableProperty]
+    private ObservableCollection<ParamRow> _paramRows = new();
 
     // ── Выбор в списках (master-detail) ──────────────────────────────────────────────
 
@@ -225,8 +251,15 @@ public partial class MemoryViewModel : ObservableObject
     [RelayCommand]
     private void RefreshMemories()
     {
+        var items = _store.List();
+        // Активный поиск фильтрует список фактов (вкладка «Факты»): показаны только
+        // совпадения. Фильтр держится и при обновлении хранилища (OnStoreChanged).
+        if (_searchFilter is not null)
+        {
+            items = items.Where(_searchFilter).ToList();
+        }
         Memories = new ObservableCollection<MemoryViewItem>(
-            _store.List().Select(m => new MemoryViewItem(
+            items.Select(m => new MemoryViewItem(
                 m.Id, MemoryClassifier.TopName(m.CategoryLayers), MemoryClassifier.TopEmojiOf(m.EmojiLayers), m.HasSemanticLayers, m.LayersVersion, m.CreatedAt, m.Content)));
         RefreshPairs();
         OnPropertyChanged(nameof(ModeText));
@@ -481,6 +514,101 @@ public partial class MemoryViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Режим #1: поиск по подстроке в тексте фактов. ФИЛЬТРУЕТ список фактов справа
+    /// (вкладка «Факты»): показаны только совпадения, «Сбросить поиск» возвращает все.
+    /// Детерминированно, без LLM.
+    /// </summary>
+    [RelayCommand]
+    private void SearchByText()
+    {
+        var query = SearchText.Trim();
+        if (query.Length == 0)
+        {
+            Status = "Поиск по тексту: введите подстроку.";
+            return;
+        }
+        _searchFilter = m => m.Content.Contains(query, StringComparison.OrdinalIgnoreCase);
+        IsSearchActive = true;
+        RefreshMemories();
+        Status = $"Поиск по тексту «{query}»: {Memories.Count} совпадений (фильтр списка фактов).";
+    }
+
+    /// <summary>
+    /// Режим #2: поиск по порогам словаря классификатора (строки [категория][порог]).
+    /// ФИЛЬТРУЕТ список фактов справа. Невалидные/пустые пороги пропускаются. Без LLM.
+    /// </summary>
+    [RelayCommand]
+    private void SearchByParameters()
+    {
+        var thresholds = new List<(string Letter, double Threshold)>();
+        var outOfRange = false;
+        foreach (var row in ParamRows)
+        {
+            if (double.TryParse(row.Threshold.Trim(), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var t))
+            {
+                if (t < 0 || t > 1)
+                {
+                    outOfRange = true; // порог — вероятность; вне 0..1 совпадений не даст
+                }
+                thresholds.Add((row.Letter, t));
+            }
+        }
+        if (thresholds.Count == 0)
+        {
+            Status = "Поиск по параметрам: добавьте строку с числовым порогом (0..1).";
+            return;
+        }
+        _searchFilter = m => thresholds.All(t =>
+            m.CategoryLayers.TryGetValue(t.Letter, out var p) && p > t.Threshold);
+        IsSearchActive = true;
+        RefreshMemories();
+        Status = outOfRange
+            ? $"Поиск по параметрам: {Memories.Count} совпадений. Внимание: есть пороги вне 0..1."
+            : $"Поиск по параметрам: {Memories.Count} совпадений (фильтр списка фактов).";
+    }
+
+    /// <summary>Сбросить активный поиск: вернуть полный список фактов.</summary>
+    [RelayCommand]
+    private void ClearSearch()
+    {
+        _searchFilter = null;
+        IsSearchActive = false;
+        RefreshMemories();
+        Status = "Поиск сброшен: показаны все факты.";
+    }
+
+    /// <summary>
+    /// Добавить строку #2: выбранная категория фиксируется, порог пустой. Дубли категории
+    /// не добавляются (двойной порог по одной категории бессмыслен).
+    /// </summary>
+    [RelayCommand]
+    private void AddParamRow()
+    {
+        if (SelectedCategory is null)
+        {
+            Status = "Поиск по параметрам: выберите категорию в селекторе и нажмите «Добавить».";
+            return;
+        }
+        if (ParamRows.Any(r => r.Letter == SelectedCategory.Letter))
+        {
+            Status = $"Категория {SelectedCategory.Letter} уже в фильтре — дубли не добавляются.";
+            return;
+        }
+        ParamRows.Add(new ParamRow(SelectedCategory.Letter, SelectedCategory.Name));
+    }
+
+    /// <summary>Удалить строку #2 из списка.</summary>
+    [RelayCommand]
+    private void RemoveParamRow(ParamRow? row)
+    {
+        if (row is not null)
+        {
+            ParamRows.Remove(row);
+        }
+    }
+
     /// <summary>Сырые argmax-токены позиций пробы: «F I S X». Очищается, если проба не дала позиций.</summary>
     private static string FormatRaw(IReadOnlyList<ProbeResult>? positions)
     {
@@ -505,6 +633,40 @@ public sealed record MemoryViewItem(
 
 /// <summary>Хит реколла: факт + релевантность текущему вектору.</summary>
 public sealed record RecallHitView(string Id, string Category, string Emoji, double Score, string Content);
+
+/// <summary>Опция селектора категорий для поиска #2: буква + имя из словаря классификатора.</summary>
+public sealed class CategoryOption
+{
+    public string Letter { get; }
+    public string Name { get; }
+    public string Display => string.IsNullOrEmpty(Name) ? Letter : $"{Letter} — {Name}";
+    public CategoryOption(string letter, string name)
+    {
+        Letter = letter;
+        Name = name;
+    }
+    // ComboBox может упасть на ToString() (DisplayMemberPath не всегда применяется к
+    // selection-box) — гарантируем читаемый вид в любом случае.
+    public override string ToString() => Display;
+}
+
+/// <summary>
+/// Строка структурного поиска #2: категория фиксируется при добавлении (выбор в селекторе),
+/// редактируется только порог. Display — подпись категории в строке.
+/// </summary>
+public sealed partial class ParamRow : ObservableObject
+{
+    public string Letter { get; }
+    public string Name { get; }
+    public string Display => string.IsNullOrEmpty(Name) ? Letter : $"{Letter} — {Name}";
+    [ObservableProperty]
+    private string _threshold = string.Empty;
+    public ParamRow(string letter, string name)
+    {
+        Letter = letter;
+        Name = name;
+    }
+}
 
 /// <summary>Пара-кандидат на слияние: id обеих сторон, превью содержимого и ФАКТОРЫ решения
 /// (схожесть гистограмм + балл/энтропия классификатора) — чтобы было видно, ПОЧЕМУ пара поднята.</summary>
