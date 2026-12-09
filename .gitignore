@@ -51,6 +51,7 @@ ffmpeg/
 /logs/
 /tmp/
 /Sandbox/
+/qcp/modules/sandbox3d/
 /screenshots/
 /reports/
 /QwenMultimodalTest/
@@ -118,4 +119,53 @@ blender_mcp_repo/
 fix_dns.bat  
 screenshot.bat  
 snippet1.txt  
-thread.html 
+thread.html
+
+# Test runner output
+TestResults/
+
+# Экспериментальный скретч (2026-12: аудит untracked-файлов).
+# Одноразовые скрипты/дампы экспериментов с форматом чата, токенизатором и
+# llama.cpp — не часть продукта. Курируемые эталоны живут в assets/,
+# документация — в docs/.
+/debug2.txt
+/qcp_filetest.txt
+/req1.json
+/root_page.txt
+/red.png
+/props.json
+/qwen38_meta.txt
+/qwen38_chat_template.txt
+/qwen38_chat_template.jinja
+/qwen4_chat_template.jinja
+/test_output_utf8.txt
+/sandbox3d_scene.json
+/test_robot_scene.json
+/t14.py
+/t15.py
+/t23.py
+/t24.py
+/t25.py
+/TestParser.csx
+/test_think_issue.csx
+/test_parser.ps1
+/test_think_issue.ps1
+/append_md.py
+/dump_template.py
+/gguf_meta.py
+/id_tokens.py
+/inspect_tokens.py
+/save_refs.py
+/test_after_skipchatparsing.py
+/test_chat_format.py
+/test_ignore_eos.py
+/test_kwargs.py
+/test_kwargs2.py
+/test_nprobs.py
+/test_raw_completion.py
+/test_reference_encoder.py
+/exports/
+/renders/
+/scenes/
+/sessions_backup/
+/castle/ 

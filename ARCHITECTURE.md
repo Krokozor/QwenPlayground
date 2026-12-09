@@ -155,11 +155,25 @@ main: слоистый конвейер L1/L2/L3 (MemoryLayerPipeline) → из�
 возвращается туда; ручной из Idle — Idle→Compacting→Idle; запрос во время Generating
 ставится флагом и исполняется гардом.
 
+Два режима ручной компакции (2026-11): «сжать» (хвост по keepRatio остаётся дословно,
+остальное — в слои) и «суммаризовать весь контекст» (вся история после system уходит
+в слои L1/L2/L3, в чате остаётся только system-промпт — побег из лупа: почти новая
+сессия, но с памятью). Тот же конвейер, разница только в границе; в Generating оба
+режима ставятся в очередь флагом (`_requested` + `_requestedFull`). UI: кнопка-группа
+«Сжать» в тулбаре (CompactCommand / CompactAllCommand).
+
 ## Инструменты
 
 `ToolRegistry` = имя → ToolEntry (определение + исполнитель). Источники — `IToolProvider`:
 - `ReflectionToolProvider(Assembly[])` — встроенные [Tool]-классы (Core + App сборки);
 - динамическая регистрация `Register(entry)` — точка для MCP-клиента и плагинов.
+
+Порядок инструментов в промпте (2026-11-12): сортировка `(Order, Name)`. `[Tool(Order = N)]`
+задаётся точечно для кластеров конфузабельных инструментов (рядом — локальный контраст при
+генерации имени); не задан (`int.MaxValue`) — хвост списка по алфавиту. Порядок стабилен
+между ходами и не «дышит» после динамической регистрации. Парсинг аргументов строгий:
+невалидное число/bool/enum — ошибка, а не тихий default (2026-12: `max_bytes='abc'` больше
+не означает unbounded).
 
 Интерактив инструментов (подтверждение shell) — pull через статический
 `AgentInteraction`; оконную реализацию регистрирует `ChatInteraction` при старте.
@@ -188,6 +202,42 @@ main: слоистый конвейер L1/L2/L3 (MemoryLayerPipeline) → из�
 Возможное будущее развитие — фильтрация реколла по активному проекту/папке (сейчас агент
 работает только над собой; смысл ограничивать появится, когда работа пойдёт по нескольким
 местам). Не скоупить хранилища — только фильтровать выдачу.
+
+## Формат чата: Qwen3.8 / Qwen4 (2026-12)
+
+`ChatFormat` (Core/Templates) — дескриптор формата: единый источник правды для отличий
+разметки Qwen3.8 и Qwen4 (маркеры think/tool_call, effort-инструкции, tools-секция,
+`ToolResultsUseRole`, `MergeSystemContent`, `ImportantAsXml`). Ветвлений по формату в
+рендере/парсере нет — всё через дескриптор. Выбор — настройка `ChatFormat`
+("qwen38" дефолт / "qwen4"), фиксация на ход как у reasoningEffort.
+
+Ключевое отличие Qwen4: llama.cpp стрипает спец-токены (think/tool_call/im_end) из
+`content` строки/стрима. Поэтому клиент запрашивает `return_tokens` (output token-ids)
+и восстанавливает raw через `/detokenize` (`LlmCompletionClient.GetLastRawTextAsync`,
+`CompletionResult.RawText/RawTokens`); `QwenOutputParser` парсит восстановленный raw.
+ServiceCompletionClient (суммаризация) — тот же путь.
+
+Маркеры state-блока настраиваются (`StateBlockStart`/`StateBlockEnd`, дефолт
+`<state>`/`</state>`) — для моделей, которые плохо реагируют на конкретный токен;
+старые сообщения с каноническими тегами читаются fallback'ом. Эталонные шаблоны —
+`assets/chat_template_qwen38.jinja` / `assets/chat_template_qwen40.jinja`;
+эмпирическая документация формата — `docs/QWEN4_CHAT_FORMAT.md`.
+
+## Фоновые процессы: detach + PTY (2026-11-19)
+
+`DetachManager` (Core/Detach) — реестр откреплённых процессов сессии: лог в
+`sessions/<id>/detach/<guid>.log`, персист `processes.json`, событие выхода →
+state-блок (`DetachStateAnnouncer`) + wake чата, который запустил процесс (процесс
+«принадлежит» чату; heartbeat-помпа недоставленных событий). UI — вкладка «Процессы»
+(ProcessesViewModel): список, вывод, ввод в PTY, kill.
+
+- `shell` с `detach=true` — запуск без stdio-пайпов (дочерний процесс не может удержать
+  пайп), вывод редиректится в лог; мгновенный краш ловится поллингом; паттерн «cmd умер,
+  потомок жив» — WMI-поиск живых детей. `action=list` — список detach-процессов.
+  `interpreter=powershell` — через `-EncodedCommand` (кавычки/не-ASCII безопасны).
+- PTY-консоль (ConPTY, `PtyProcess` + `PtyTools`): `pty_start/pty_send/pty_read/pty_stop/
+  pty_list` — настоящий терминал (ReadConsole, «нажмите любую клавишу», stdin, экран).
+  Полка `Console`; трекинг общий с detach.
 
 ## Самосборка (rebuild_self)
 
@@ -275,9 +325,17 @@ KV вызывающего в `sessions/<id>-kv.bin` (плоское имя, ~320
 нужен `--slot-save-path`). Настройка `KvCacheEnabled` + авто-проверка места на диске;
 деградация мягкая (нет места → без якоря, примечание в ответе тула).
 
+**Слой управления (2026-11-27)**: субагенты стали «свободно плавающими» — персистентные
+чаты на диске без ownership, любой чат может вести любого по sessionId. Реестр живых
+субагентов (`SubagentChatRegistry`), полка `Subagents` (subagent_send / subagent_status /
+subagent_read / subagent_continue / subagent_todo) и честный отчёт: если финальный ход
+пуст — диагностика (упёрся в лимит генерации / незакрытый think / оборванный стрим) +
+хвост reasoning вместо «(без финального сообщения)». `spawn_subagent` возвращает SessionId
+и авто-активирует полку (`SubagentShelfAutoActivate`, по умолчанию true). send/continue —
+без KV-якоря (пересчёт main — шум для длинных задач), гвард «один идущий за раз» (слот 3).
+
 **Осталось (будущее)**: параллельные (background) субагенты — сейчас один на всё
-приложение и синхронно; resume сессии субагента инструментом (окно живёт — владелец
-продолжает вручную); аллокатор слотов вместо фиксированной схемы; крах-восстановление
+приложение и синхронно; аллокатор слотов вместо фиксированной схемы; крах-восстановление
 из оставленного якоря.
 
 Триггер полного оркестратора — параллельные ходы. Две вещи спроектированы заранее;
@@ -321,6 +379,21 @@ State-блок: `todo=...` (строки списка), `todo_src=...` (кто �
 `McpToolRegistrar` — ToolEntry {server}_{tool} (коллизия с built-in → warn+skip).
 Настройки: `McpServers` (List<McpServerConfig>: Name, Enabled, Transport, Command, Args, Env, Url, Description).
 Инструменты: `mcp_status`, `mcp_reload` + динамические {server}_{tool}.
+
+## QCP (Qwen Context Protocol) (2026-11-26)
+
+`QcpService` (Core/Qcp) — статический holder; `QcpClient` — stdio-процесс с length-prefixed
+кадрами (JSON envelope + BIN), capabilities-handshake, stderr-насос в logs/qcp/<module>.stderr.log;
+`QcpServerManager` — lifecycle, namespaced-тулы {module}_{tool}, опциональный авто-рестарт
+(`AutoRestart`, по умолчанию выключен; ручное отключение подавляет).
+Бинарные рендеры tool-ответов → `<session>/artifacts/qcp/` и авто-прикрепление (`AttachmentPaths`);
+события → wake в main, бинарники события → `artifacts/qcp/events/` + пути в промпте.
+Ambient state — `QcpStateAnnouncer` (`qcp:<module>`). Reverse query: chat.status/focused/list.
+Настройки: `QcpModules` (List<QcpServerConfig>: Name, Enabled, AutoRestart, Command, Args, Env,
+Description, ChatGuid). Полка `qcp` + таблица «QCP Modules»; инструменты `qcp_status`, `qcp_reload`,
+`qcp_disconnect` (остановить модуль перед ребилдом; подавляет авто-рестарт).
+Первый потребитель — Sandbox3D (`qcp/modules/sandbox3d/src/Sandbox3D.Qcp`). Спека — qcp/docs/QCP.md,
+гайд модуля — qcp/docs/QCP-MODULE.md, лог разработки — qcp/docs/DEVLOG.md.
 
 ## Intuition (логит-пробы) (2026-10-14)
 
@@ -409,11 +482,17 @@ MemoryToolGate — скрытие memory_* при MemoryEnabled=false.
 Сборка: dotnet build → launcher/.
 После пересборки владелец должен перезапустить лаунчер.
 
+**QwenRig (2026-12)** — панель в лаунчере (`RigService`): standalone-сервис воркеров
+(порт 8199) с запуском/остановкой и health-проверкой; `RigAutoStart` — поднять rig при
+открытии лаунчера, если харнесс не запущен. При старте харнесса standalone-rig
+останавливается (MCP-инстанс харнесса owns rig; порт и sessions/ не могут обслуживать
+два процесса).
+
 ## Настройки (2026-10-14)
 
-Полный список настроек (61 свойство, плюс computed `CompanionConfigured`) — в `src/QwenPlayground.Core/Settings/SettingsStore.cs`:
+Полный список — в `src/QwenPlayground.Core/Settings/SettingsStore.cs` (AppSettings):
 - MemoryEnabled, Endpoint, PigeonEndpoint, MaxTokens, ContextSize, ProjectRoot, AdditionalWorkspaces
-- ReasoningEffort, HeartbeatEnabled, HeartbeatIntervalMinutes, CompactKeepRatio, ImageTokensMax
+- ReasoningEffort, ChatFormat (qwen38/qwen4), StateBlockStart, StateBlockEnd, HeartbeatEnabled, HeartbeatIntervalMinutes, CompactKeepRatio, ImageTokensMax
 - CompanionEndpoint, CompanionEnabled, Temperature, TopP, TopK, MinP, RepeatPenalty, Seed
 - MaxIterations, SanityCheckInterval, IntuitionFormat, IntuitionDebugDump
 - PushOnRebuild, PushRepo, LastSessionId, KvCacheEnabled, SaveGenerationPrompts, TrafficLogEnabled
@@ -423,7 +502,8 @@ MemoryToolGate — скрытие memory_* при MemoryEnabled=false.
 - MemoryDialogueBudgetTokens, MemoryDialogueMaxMessages, MemoryClassifyNProbs, MemoryClassifyNPredict
 - MemoryRerankNProbs, MemoryRerankNPredict, MemoryRerankMaxCandidates, MemoryRerankCandidateContentLength
 - MemoryCategoryWeight, MemoryEmojiWeight, MemoryMaxFactsPerCompaction, MemoryDiaryMaxEntryLength
-- DesktopCursorOverlay, DiagnosticsMode, DraftSaveIntervalSeconds, TodoReminderInterval, McpServers
+- DesktopCursorOverlay, DiagnosticsMode, DraftSaveIntervalSeconds, TodoReminderInterval, McpServers, QcpModules
+- SubagentShelfAutoActivate (авто-активация полки Subagents при спавне субагента)
 
 ## Осознанные жертвы расширяемости
 
