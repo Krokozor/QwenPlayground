@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Remote.Module</RootNamespace>
+    <AssemblyName>remote</AssemblyName>
+    <!-- CA1416 (platform compatibility): the desktop (System.Drawing/user32) and console
+         (ConPTY) features are Windows-only BY DESIGN and gated at runtime behind
+         OperatingSystem.IsWindows() (DesktopControl.IsSupported / the pty handlers). The core
+         (shell, file tools) stays cross-platform. Suppressing the analyzer noise here. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <Description>
+      Remote QCP module: a process that runs on a remote machine and gives the agent control over it
+      (shell, files, desktop, console). Speaks the QCP protocol (qcp/docs/QCP-MODULE.md) over TCP
+      (the harness connects as a client; see QcpServerConfig.Url). The module name on the wire is
+      "remote" (no underscore — namespaced tools parse at the first underscore).
+    </Description>
+    <!-- Self-contained single-file publish for easy deployment to a remote machine (no .NET needed there):
+         dotnet publish -c Release -r win-x64 with SelfContained=true and PublishSingleFile=true -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Screenshots (CopyFromScreen / Bitmap / PNG encode). Windows-only at runtime; the
+         desktop tools are gated behind OperatingSystem.IsWindows() so the module still
+         builds and runs (shell/file tools) on non-Windows. -->
+    <PackageReference Include="System.Drawing.Common" Version="9.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Shared QCP protocol constants (frame cap, kinds, mime tags, handshake timeouts):
+         the SAME file is compiled into the harness (src/QwenPlayground.Core) — single source
+         of truth for anything that crosses the wire boundary (bughunt iter-2 H1: the module
+         capped frames at 128 MB while the harness rejected >64 MB). -->
+    <Compile Include="..\..\..\..\shared\QcpProtocolLimits.cs" Link="Shared\QcpProtocolLimits.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The Qwen cursor drawn onto screenshots (mirrors the Desktop shelf's cursor overlay).
+         Embedded so the single-file publish stays self-contained. Hotspot is at (34,15). -->
+    <EmbeddedResource Include="assets\QwenCursor_96.png" LogicalName="QwenCursor_96.png" />
+    <!-- The WebUI dashboard page (R5), served by WebUiServer at GET /. -->
+    <EmbeddedResource Include="webui.html" LogicalName="webui.html" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Unit tests reach the internal pure-logic helpers (CSRF decision, wheel chunks,
+         UTF-8 boundary trim, capped reader, safe enumeration). -->
+    <InternalsVisibleTo Include="Remote.Module.Tests" />
+  </ItemGroup>
+
+</Project>

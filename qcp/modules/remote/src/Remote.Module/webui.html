@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote QCP — dashboard</title>
+<style>
+  :root {
+    --bg: #14141f;
+    --panel: #1e1e2e;
+    --panel2: #26263a;
+    --border: #34344e;
+    --text: #e6e6f0;
+    --muted: #9a9ab0;
+    --accent: #7aa2f7;
+    --accent2: #bb9af7;
+    --ok: #9ece6a;
+    --warn: #e0af68;
+    --err: #f7768e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif; font-size: 14px;
+  }
+  .hidden { display: none !important; }
+
+  /* ── Header ── */
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 18px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  header .logo { font-size: 18px; font-weight: 700; color: var(--accent); letter-spacing: .5px; }
+  header .host { color: var(--accent2); font-weight: 600; }
+  header .os { color: var(--muted); font-size: 12px; }
+  header .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  header .spacer { flex: 1; }
+  header .refresh-note { color: var(--muted); font-size: 12px; }
+  .gate-chip {
+    padding: 3px 12px; border-radius: 20px; font-size: 12px; font-weight: 600;
+    border: 1px solid var(--border); color: var(--muted); background: var(--panel2); white-space: nowrap;
+  }
+  .gate-chip.free { color: var(--ok); border-color: #3a5a35; background: #22301f; }
+  .gate-chip.token { color: var(--warn); border-color: #5a4a2a; background: #302a1a; }
+  .gate-chip.off { color: var(--err); border-color: #5a2a35; background: #301a20; }
+
+  /* ── Tabs ── */
+  .tabs { display: flex; gap: 4px; padding: 10px 18px 0; border-bottom: 1px solid var(--border); }
+  .tab {
+    background: transparent; border: 1px solid transparent; border-bottom: none;
+    color: var(--muted); padding: 9px 20px; cursor: pointer; font-size: 14px;
+    border-radius: 9px 9px 0 0;
+  }
+  .tab:hover { color: var(--text); background: var(--panel); }
+  .tab.active { color: var(--accent); background: var(--panel); border-color: var(--border); font-weight: 600; }
+
+  /* ── Panels ── */
+  .panel { display: none; padding: 16px 18px; }
+  .panel.active { display: block; }
+
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 14px; }
+  .card h2 {
+    margin: 0; padding: 11px 15px; font-size: 13px; font-weight: 600; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 1px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .card h2 .badge { margin-left: auto; background: var(--panel2); color: var(--accent); padding: 2px 9px; border-radius: 6px; font-size: 11px; }
+
+  /* ── Gate control (R6a) ── */
+  .gate-status { padding: 16px 18px 6px; font-size: 16px; font-weight: 600; }
+  .gate-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 18px 12px; }
+  .gate-controls input[type="text"], .gate-controls input[type="password"] {
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 8px;
+    color: var(--text); padding: 9px 12px; font-size: 14px; width: 280px;
+  }
+  .gate-controls input:focus { outline: none; border-color: var(--accent); }
+  .gate-controls label { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .btn {
+    border: 1px solid var(--border); border-radius: 8px; padding: 9px 18px; cursor: pointer;
+    font-size: 14px; font-weight: 600; background: var(--panel2); color: var(--text);
+  }
+  .btn:hover:not(:disabled) { border-color: var(--accent); }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .btn.primary { background: #2a4a35; color: var(--ok); border-color: #3a5a35; }
+  .btn.primary:hover:not(:disabled) { filter: brightness(1.15); }
+  .btn.danger { background: #4a2a35; color: var(--err); border-color: #5a2a35; }
+  .btn.danger:hover:not(:disabled) { filter: brightness(1.15); }
+  .btn.icon { padding: 9px 12px; }
+  .gate-msg { padding: 0 18px 14px; font-size: 13px; color: var(--muted); min-height: 18px; }
+  .gate-msg.err { color: var(--err); }
+  .gate-msg.ok { color: var(--ok); }
+
+  /* Screen panel */
+  .screen-wrap { padding: 12px; background: #0d0d15; text-align: center; }
+  #screen {
+    display: block; max-width: 100%; height: auto; border-radius: 6px;
+    border: 1px solid var(--border); background: #000; margin: 0 auto;
+  }
+  .screen-bar { display: flex; align-items: center; gap: 12px; padding: 9px 15px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+  .screen-bar .res { color: var(--text); }
+  .screen-bar button {
+    margin-left: auto; background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 14px; cursor: pointer; font-size: 12px;
+  }
+  .screen-bar button:hover { border-color: var(--accent); }
+
+  /* Status panel */
+  .status-grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 18px; padding: 16px 18px; max-width: 640px; }
+  .status-grid .k { color: var(--muted); white-space: nowrap; }
+  .status-grid .v { color: var(--text); word-break: break-all; }
+  .status-grid .v.mono { font-family: Consolas, monospace; font-size: 12px; }
+
+  /* Audit / events tables */
+  .audit { max-height: 70vh; overflow-y: auto; }
+  table { width: 100%; border-collapse: collapse; font-family: Consolas, monospace; font-size: 12px; }
+  th { text-align: left; color: var(--muted); font-weight: 600; padding: 7px 12px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--panel); }
+  td { padding: 6px 12px; border-bottom: 1px solid #2a2a3e; vertical-align: top; }
+  tr:hover td { background: var(--panel2); }
+  td.time { color: var(--muted); white-space: nowrap; }
+  td.tool { color: var(--accent); white-space: nowrap; }
+  td.detail { color: var(--text); word-break: break-all; }
+  .kind { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 10px; font-weight: 600; }
+  .kind.request { background: #2a3a5a; color: var(--accent); }
+  .kind.error { background: #4a2a35; color: var(--err); }
+  .kind.result { background: #2a4a35; color: var(--ok); }
+  .kind.gate { background: #3a3a5a; color: var(--accent2); }
+  .kind.activate { background: #2a4a35; color: var(--ok); }
+  .kind.deactivate { background: #4a3a2a; color: var(--warn); }
+  .kind.connect { background: #2a3a5a; color: var(--accent); }
+  .kind.disconnect { background: #2a2a3e; color: var(--muted); }
+  .kind.rejected { background: #4a2a35; color: var(--err); }
+  .empty { color: var(--muted); padding: 20px; text-align: center; font-style: italic; }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="dot"></span>
+  <span class="logo">Remote QCP</span>
+  <span class="host" id="hdrHost">…</span>
+  <span class="os" id="hdrOs"></span>
+  <span class="spacer"></span>
+  <span class="gate-chip off" id="hdrGate">…</span>
+  <span class="refresh-note">автообновление ~2с</span>
+</header>
+
+<nav class="tabs">
+  <button class="tab active" data-tab="gate">🎛 Управление</button>
+  <button class="tab" data-tab="screen">🖥 Экран</button>
+  <button class="tab" data-tab="status">ℹ️ Статус</button>
+  <button class="tab" data-tab="audit">📝 Аудит</button>
+</nav>
+
+<main>
+  <section id="panel-gate" class="panel active">
+    <div class="card">
+      <h2>🎛 QCP-сервер <span class="badge" id="gatePort">—</span></h2>
+      <div class="gate-status" id="gateStatus">…</div>
+      <div class="gate-controls">
+        <input type="password" id="gateToken" placeholder="токен (пусто = свободный вход)" autocomplete="off">
+        <button class="btn icon" id="btnShowToken" title="показать/скрыть токен">👁</button>
+        <label><input type="checkbox" id="gateSave"> 💾 запомнить токен</label>
+        <button class="btn primary" id="btnActivate">▶ Активировать</button>
+        <button class="btn danger" id="btnDeactivate">⏹ Выключить</button>
+      </div>
+      <div class="gate-msg" id="gateMsg"></div>
+    </div>
+
+    <div class="card" id="tunnelCard">
+      <h2>🌐 Cloudflare-туннель <span class="badge" id="tunnelBadge">—</span></h2>
+      <div class="gate-status" id="tunnelStatus">…</div>
+      <div class="gate-controls">
+        <input type="text" id="tunnelUrl" placeholder="URL появится после запуска туннеля" readonly style="flex:1;min-width:260px">
+        <button class="btn icon" id="btnCopyUrl" title="копировать wss:// URL для харнесса">📋</button>
+        <button class="btn primary" id="btnTunnelStart">▶ Туннель</button>
+        <button class="btn danger" id="btnTunnelStop">⏹ Стоп</button>
+      </div>
+      <div class="gate-msg" id="tunnelMsg">Харнесс коннектится по wss://&lt;хост&gt; — кадры QCP едут поверх WebSocket.</div>
+    </div>
+
+    <div class="card">
+      <h2>👤 Активные подключения <span class="badge" id="connCount">0</span></h2>
+      <table>
+        <thead><tr><th>peer</th><th>возраст</th><th>чат</th></tr></thead>
+        <tbody id="connBody"><tr><td colspan="3" class="empty">загрузка…</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>📡 События гейта</h2>
+      <div class="audit" style="max-height: 30vh;">
+        <table>
+          <thead><tr><th>время</th><th>событие</th><th>детали</th></tr></thead>
+          <tbody id="eventsBody"><tr><td colspan="3" class="empty">загрузка…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-screen" class="panel">
+    <div class="card">
+      <h2>🖥 Live-превью экрана <span class="badge" id="screenBadge">—</span></h2>
+      <div class="screen-wrap">
+        <img id="screen" alt="screen preview">
+      </div>
+      <div class="screen-bar">
+        <span>разрешение: <span class="res" id="screenRes">—</span></span>
+        <span id="screenTime"></span>
+        <button onclick="refreshScreen()">⟳ обновить</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-status" class="panel">
+    <div class="card">
+      <h2>ℹ️ Статус</h2>
+      <div class="status-grid">
+        <span class="k">host</span><span class="v" id="stHost">…</span>
+        <span class="k">os</span><span class="v" id="stOs">…</span>
+        <span class="k">user</span><span class="v" id="stUser">…</span>
+        <span class="k">uptime</span><span class="v" id="stUptime">…</span>
+        <span class="k">pid</span><span class="v mono" id="stPid">…</span>
+        <span class="k">qcp port</span><span class="v mono" id="stPort">…</span>
+        <span class="k">webui port</span><span class="v mono" id="stWebPort">…</span>
+        <span class="k">pty сессий</span><span class="v" id="stPty">…</span>
+        <span class="k">аудит</span><span class="v mono" id="stAudit" style="font-size:11px">…</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-audit" class="panel">
+    <div class="card">
+      <h2>📝 Аудит-лог <span class="badge" id="auditCount">0</span></h2>
+      <div class="audit">
+        <table>
+          <thead><tr><th>время</th><th>тип</th><th>тул</th><th>детали</th></tr></thead>
+          <tbody id="auditBody"><tr><td colspan="4" class="empty">загрузка…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+  const $ = id => document.getElementById(id);
+  let currentTab = 'gate';
+  let screenObjectUrl = null;
+  let tokenTouched = false;   // пользователь правил поле токена — не перезаписывать префиллом
+  let tokenPrefilled = false; // префилл применён один раз
+
+  // ── Gate (R6a): состояние сервера, подключения, события ──
+
+  function fmtShort(sec) {
+    sec = Math.floor(sec);
+    if (sec < 60) return sec + 'с';
+    if (sec < 3600) return Math.floor(sec / 60) + 'м ' + (sec % 60) + 'с';
+    return Math.floor(sec / 3600) + 'ч ' + Math.floor((sec % 3600) / 60) + 'м';
+  }
+
+  async function refreshGate() {
+    try {
+      const resp = await fetch('/api/gate');
+      if (!resp.ok) return;
+      const g = await resp.json();
+      const n = g.connections.length;
+
+      // Чип в шапке (виден на любой вкладке)
+      const chip = $('hdrGate');
+      const suffix = n ? ' · 👤 ' + n : '';
+      if (!g.listening) { chip.textContent = '⛔ QCP выключен'; chip.className = 'gate-chip off'; }
+      else if (g.tokenSet) { chip.textContent = '🔒 QCP активен · токен' + suffix; chip.className = 'gate-chip token'; }
+      else { chip.textContent = '✅ QCP активен · свободный вход' + suffix; chip.className = 'gate-chip free'; }
+
+      // Статус-строка и кнопки
+      $('gatePort').textContent = 'порт ' + g.port + (g.autostart ? ' · autostart' : ' · ручной режим');
+      $('gateStatus').textContent = !g.listening
+        ? '⛔ Сервер выключен — QCP-порт закрыт, коннекты отклоняются'
+        : g.tokenSet
+          ? '🔒 Сервер активен — коннекты только с верным токеном'
+          : '✅ Сервер активен — свободный вход (любой коннект принимается и логируется)';
+      $('btnActivate').disabled = g.listening;
+      $('btnDeactivate').disabled = !g.listening;
+
+      // Префилл токена (один раз, если пользователь не трогал поле)
+      const input = $('gateToken');
+      if (!tokenTouched && !tokenPrefilled && g.defaultToken) {
+        input.value = g.defaultToken;
+        tokenPrefilled = true;
+      }
+
+      // Подключения
+      $('connCount').textContent = n;
+      const connBody = $('connBody');
+      connBody.innerHTML = !n
+        ? '<tr><td colspan="3" class="empty">нет активных подключений</td></tr>'
+        : g.connections.map(c =>
+            `<tr><td>${escapeHtml(c.peer)}</td><td>${fmtShort(c.sinceSec)}</td><td>${c.chat ? escapeHtml(c.chat) : '—'}</td></tr>`
+          ).join('');
+
+      // События гейта (новые сверху)
+      const eventsBody = $('eventsBody');
+      eventsBody.innerHTML = !g.events.length
+        ? '<tr><td colspan="3" class="empty">пусто</td></tr>'
+        : g.events.map(e => {
+            const t = e.time.replace('T', ' ').substring(11, 19);
+            return `<tr><td class="time">${escapeHtml(t)}</td><td><span class="kind ${escapeHtml(e.kind)}">${escapeHtml(e.kind)}</span></td><td class="detail">${escapeHtml(e.detail)}</td></tr>`;
+          }).join('');
+    } catch (e) { /* сервер занят */ }
+  }
+
+  function setGateMsg(text, cls) {
+    const el = $('gateMsg');
+    el.textContent = text || '';
+    el.className = 'gate-msg' + (cls ? ' ' + cls : '');
+  }
+
+  async function activate() {
+    const token = $('gateToken').value.trim();
+    const save = $('gateSave').checked;
+    try {
+      const resp = await fetch('/api/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: token || null, save }),
+      });
+      const data = await resp.json();
+      if (data.ok) setGateMsg(token ? 'Сервер активирован (требуется токен)' : 'Сервер активирован (свободный вход)', 'ok');
+      else setGateMsg('Ошибка: ' + (data.error || '?'), 'err');
+    } catch (e) { setGateMsg('Ошибка запроса: ' + e.message, 'err'); }
+    refreshGate();
+  }
+
+  async function deactivate() {
+    try {
+      const resp = await fetch('/api/deactivate', { method: 'POST' });
+      const data = await resp.json();
+      if (data.ok) setGateMsg('Сервер выключен, подключения закрыты', 'ok');
+      else setGateMsg('Ошибка: ' + (data.error || '?'), 'err');
+    } catch (e) { setGateMsg('Ошибка запроса: ' + e.message, 'err'); }
+    refreshGate();
+  }
+
+  $('btnActivate').addEventListener('click', activate);
+  $('btnDeactivate').addEventListener('click', deactivate);
+  $('gateToken').addEventListener('input', () => { tokenTouched = true; });
+  $('btnShowToken').addEventListener('click', () => {
+    const input = $('gateToken');
+    input.type = input.type === 'password' ? 'text' : 'password';
+  });
+
+  // ── Tunnel (R6b): Cloudflare quick tunnel — публичный URL для харнесса ──
+
+  async function refreshTunnel() {
+    try {
+      const resp = await fetch('/api/tunnel');
+      if (!resp.ok) return;
+      const t = await resp.json();
+      const badge = $('tunnelBadge');
+      const status = $('tunnelStatus');
+      const urlInput = $('tunnelUrl');
+      if (!t.enabled) {
+        badge.textContent = 'выкл'; badge.style.color = 'var(--muted)';
+        status.textContent = '🌐 Туннель не включён — запусти модуль с --tunnel --cloudflared <путь>';
+        urlInput.value = '';
+        $('btnTunnelStart').disabled = true;
+        $('btnTunnelStop').disabled = true;
+        $('btnCopyUrl').disabled = true;
+        return;
+      }
+      $('btnTunnelStart').disabled = t.running;
+      $('btnTunnelStop').disabled = !t.running;
+      $('btnCopyUrl').disabled = !t.url;
+      if (t.url) {
+        urlInput.value = t.url;
+        badge.textContent = 'running'; badge.style.color = 'var(--ok)';
+        status.textContent = '🌐 Туннель активен — харнесс: wss://' + t.url.replace('https://', '');
+      } else if (t.status === 'starting') {
+        badge.textContent = 'starting'; badge.style.color = 'var(--warn)';
+        status.textContent = '🌐 Запускаю cloudflared… жду URL';
+      } else {
+        badge.textContent = t.status; badge.style.color = 'var(--err)';
+        status.textContent = '🌐 Туннель не работает (' + t.status + ')';
+      }
+    } catch (e) { /* сервер занят */ }
+  }
+
+  function setTunnelMsg(text, cls) {
+    const el = $('tunnelMsg');
+    el.textContent = text || '';
+    el.className = 'gate-msg' + (cls ? ' ' + cls : '');
+  }
+
+  async function tunnelStart() {
+    try {
+      const resp = await fetch('/api/tunnel/start', { method: 'POST' });
+      const data = await resp.json();
+      setTunnelMsg(data.ok ? 'Туннель запускается…' : ('Ошибка: ' + (data.error || '?')), data.ok ? 'ok' : 'err');
+    } catch (e) { setTunnelMsg('Ошибка запроса: ' + e.message, 'err'); }
+    refreshTunnel();
+  }
+
+  async function tunnelStop() {
+    try {
+      await fetch('/api/tunnel/stop', { method: 'POST' });
+      setTunnelMsg('Туннель остановлен', 'ok');
+    } catch (e) { setTunnelMsg('Ошибка запроса: ' + e.message, 'err'); }
+    refreshTunnel();
+  }
+
+  function copyTunnelUrl() {
+    const url = $('tunnelUrl').value;
+    if (!url) return;
+    const wss = 'wss://' + url.replace('https://', '');
+    navigator.clipboard.writeText(wss).then(
+      () => setTunnelMsg('Скопировано (wss): ' + wss, 'ok'),
+      () => setTunnelMsg('Не скопировано', 'err')
+    );
+  }
+
+  $('btnTunnelStart').addEventListener('click', tunnelStart);
+  $('btnTunnelStop').addEventListener('click', tunnelStop);
+  $('btnCopyUrl').addEventListener('click', copyTunnelUrl);
+
+  // ── Общие панели ──
+
+  function fmtUptime(sec) {
+    sec = Math.floor(sec);
+    const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600),
+          m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return (d ? d + 'д ' : '') + (h ? h + 'ч ' : '') + (m ? m + 'м ' : '') + s + 'с';
+  }
+
+  function updateStatus(s) {
+    $('hdrHost').textContent = s.host;
+    $('hdrOs').textContent = s.os;
+    $('stHost').textContent = s.host;
+    $('stOs').textContent = s.os;
+    $('stUser').textContent = s.user;
+    $('stUptime').textContent = fmtUptime(s.uptimeSec);
+    $('stPid').textContent = s.pid;
+    $('stPort').textContent = s.qcpPort || '—';
+    $('stWebPort').textContent = s.webuiPort || '—';
+    $('stPty').textContent = s.ptySessions;
+    $('stAudit').textContent = s.auditPath || '—';
+    $('screenRes').textContent = s.screen ? (s.screen.width + '×' + s.screen.height) : 'n/a';
+  }
+
+  async function refreshScreen() {
+    try {
+      const resp = await fetch('/api/screenshot');
+      if (!resp.ok) {
+        $('screenBadge').textContent = 'нет (не Windows?)';
+        $('screenBadge').style.color = 'var(--err)';
+        return;
+      }
+      const blob = await resp.blob();
+      const img = $('screen');
+      if (screenObjectUrl) URL.revokeObjectURL(screenObjectUrl);
+      screenObjectUrl = URL.createObjectURL(blob);
+      img.src = screenObjectUrl;
+      $('screenTime').textContent = 'обновлено ' + new Date().toLocaleTimeString();
+      $('screenBadge').textContent = 'live';
+      $('screenBadge').style.color = 'var(--ok)';
+    } catch (e) { /* сервер занят */ }
+  }
+
+  async function refreshStatus() {
+    try {
+      const resp = await fetch('/api/status');
+      if (!resp.ok) return;
+      updateStatus(await resp.json());
+    } catch (e) { /* сервер занят */ }
+  }
+
+  async function refreshAudit() {
+    try {
+      const resp = await fetch('/api/audit?limit=60');
+      if (!resp.ok) return;
+      const rows = await resp.json();
+      $('auditCount').textContent = rows.length;
+      const body = $('auditBody');
+      if (!rows.length) { body.innerHTML = '<tr><td colspan="4" class="empty">пусто</td></tr>'; return; }
+      body.innerHTML = rows.map(e => {
+        const t = e.time.replace('T', ' ').substring(0, 19);
+        return `<tr><td class="time">${escapeHtml(t)}</td>` +
+               `<td><span class="kind ${escapeHtml(e.kind)}">${escapeHtml(e.kind)}</span></td>` +
+               `<td class="tool">${escapeHtml(e.tool)}</td>` +
+               `<td class="detail">${escapeHtml(e.detail)}</td></tr>`;
+      }).join('');
+    } catch (e) { /* сервер занят */ }
+  }
+
+  function escapeHtml(s) {
+    return (s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  // Переключение вкладок
+  document.querySelectorAll('.tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      currentTab = btn.dataset.tab;
+      $('panel-' + currentTab).classList.add('active');
+      if (currentTab === 'screen') refreshScreen();
+      else if (currentTab === 'status') refreshStatus();
+      else if (currentTab === 'audit') refreshAudit();
+      else if (currentTab === 'gate') { refreshGate(); refreshTunnel(); }
+    });
+  });
+
+  // Единый тик: гейт-чип и туннель обновляются всегда, активная вкладка — свои данные (~2с).
+  setInterval(() => {
+    refreshGate();
+    refreshTunnel();
+    if (currentTab === 'screen') refreshScreen();
+    else if (currentTab === 'status') refreshStatus();
+    else if (currentTab === 'audit') refreshAudit();
+  }, 2000);
+
+  async function init() {
+    try {
+      const resp = await fetch('/api/status');
+      if (resp.ok) updateStatus(await resp.json());
+    } catch (e) { /* сервер занят */ }
+    refreshGate();
+    refreshTunnel();
+  }
+  init();
+</script>
+</body>
+</html>
