@@ -25,6 +25,15 @@ namespace QwenPlayground.Core.Templates {
         /// <summary>Плейсхолдер одного видео между VisionStart и VisionEnd.</summary>
         public const string VideoPad = "<|video_pad|>";
 
+        /// <summary>Открывающая граница аудио-блока.</summary>
+        public const string AudioStart = "<|audio_start|>";
+
+        /// <summary>Закрывающая граница аудио-блока.</summary>
+        public const string AudioEnd = "<|audio_end|>";
+
+        /// <summary>Плейсхолдер одного аудио-фрагмента между AudioStart и AudioEnd.</summary>
+        public const string AudioPad = "<|audio_pad|>";
+
         /// <summary>Начало блока рассуждений (сразу после роли assistant).</summary>
         public const string ThinkStart = "<think>";
 

@@ -27,8 +27,13 @@ public sealed class ChatMessage
     /// </summary>
     public StateBlock? StateBlock { get; set; }
 
-    public string ToRawOutput()
+    /// <summary>
+    /// Сырой вывод assistant-сообщения (мысль + контент) — для продолжения хода (continue).
+    /// Закрывающий think-маркер берётся из формата (Qwen3.8 / Qwen4); по умолчанию Qwen3.8.
+    /// </summary>
+    public string ToRawOutput(ChatFormat? format = null)
     {
+        format ??= ChatFormat.Default;
         var think = ThinkContent();
         if (!ThinkingClosed)
         {
@@ -38,7 +43,7 @@ public sealed class ChatMessage
         {
             return Content;
         }
-        return think + "\n" + QwenSpecialTokens.ThinkEnd + "\n\n" + Content;
+        return think + "\n" + format.ThinkClose + "\n\n" + Content;
     }
 
     /// <summary>

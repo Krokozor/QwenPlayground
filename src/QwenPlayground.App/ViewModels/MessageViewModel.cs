@@ -7,6 +7,7 @@ using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using QwenPlayground.Core.Chat;
 using QwenPlayground.Core.Sessions;
+using QwenPlayground.Core.Settings;
 using QwenPlayground.Core.Templates;
 
 namespace QwenPlayground.App.ViewModels;
@@ -254,10 +255,15 @@ public partial class MessageViewModel : ObservableObject
     // (ThinkStreamSplitter, тестируется в Core), а публикация в UI троттлится ~50 мс
     // (паттерн CompactionPreview).
 
-    private readonly ThinkStreamSplitter _stream = new();
+    private readonly ThinkStreamSplitter _stream;
     private readonly System.Diagnostics.Stopwatch _streamThrottle = new();
     /// <summary>Чанки осмысленны только между BeginStreaming и ApplyParsed: после парса стрим мёртв.</summary>
     private bool _streamActive;
+
+    public MessageViewModel()
+    {
+        _stream = new ThinkStreamSplitter(ChatFormat.FromName(AppSettings.Get().ChatFormat));
+    }
 
     /// <summary>Начало стрима: сброс состояния; prefill — уже накопленный вывод (continue-ход).</summary>
     public void BeginStreaming(string prefill)
@@ -301,6 +307,16 @@ public partial class MessageViewModel : ObservableObject
 
     public void ApplyParsed(ChatMessage message)
     {
+        // Отладка: логируем tool calls
+        if (message.ToolCalls is { Count: > 0 })
+        {
+            QwenPlayground.Core.Crash.DiagnosticsLog.Log($"[ApplyParsed] Message has {message.ToolCalls.Count} tool call(s):");
+            foreach (var call in message.ToolCalls)
+            {
+                QwenPlayground.Core.Crash.DiagnosticsLog.Log($"[ApplyParsed]   - {call.Name}: {call.Arguments?.ToJsonString() ?? "null"}");
+            }
+        }
+        
         _streamActive = false; // парс финален: стрим этого view завершён
         Source = message;
         Reasoning = message.Reasoning ?? string.Empty;
@@ -311,7 +327,9 @@ public partial class MessageViewModel : ObservableObject
         {
             foreach (var call in toolCalls)
             {
-                ToolCalls.Add(FormatToolCall(call.Name, call.Arguments));
+                var formatted = FormatToolCall(call.Name, call.Arguments);
+                QwenPlayground.Core.Crash.DiagnosticsLog.Log($"[ApplyParsed] Formatted tool call: '{formatted}'");
+                ToolCalls.Add(formatted);
             }
         }
         ToolCallCount = ToolCalls.Count;

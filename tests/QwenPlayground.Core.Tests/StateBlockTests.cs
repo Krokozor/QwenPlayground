@@ -3,8 +3,11 @@ using QwenPlayground.Core.MetaInfo;
 
 namespace QwenPlayground.Core.Tests;
 
-public sealed class StateBlockTests
+public sealed class StateBlockTests : IDisposable
 {
+    private readonly IDisposable _markers = StateBlock.PushMarkers(StateBlock.DefaultOpen, StateBlock.DefaultClose);
+    public void Dispose() => _markers.Dispose();
+
     private static StateBlock Sample() => new()
     {
         MsgId = 2,

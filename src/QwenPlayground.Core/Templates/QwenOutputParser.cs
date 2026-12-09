@@ -6,11 +6,14 @@ namespace QwenPlayground.Core.Templates;
 
 public static class QwenOutputParser
 {
-    // Токены/разметка — из QwenSpecialTokens (единый источник): литералы токенов
-    // в исходник не пишем (парсер чата съедает их при редактировании файлов).
+    // Токены/разметка — из QwenSpecialTokens и дескриптора формата (единый источник):
+    // литералы токенов в исходник не пишем (парсер чата съедает их при редактировании файлов).
     // Мышление всегда включено: think-блок ищется всегда, параметра thinkingOpened нет.
-    public static ChatMessage ParseAssistant(string raw)
+    // format: маркеры think/tool_call берутся из дескриптора (Qwen3.8 — спец-токены,
+    // Qwen4 — plain-text теги). По умолчанию Qwen3.8 (обратная совместимость).
+    public static ChatMessage ParseAssistant(string raw, ChatFormat? format = null)
     {
+        format ??= ChatFormat.Default;
         var text = raw;
 
         var imEndIndex = text.IndexOf(QwenSpecialTokens.ImEnd, StringComparison.Ordinal);
@@ -21,11 +24,11 @@ public static class QwenOutputParser
 
         string? reasoning = null;
         var thinkingClosed = false;
-        var thinkIndex = text.IndexOf(QwenSpecialTokens.ThinkEnd, StringComparison.Ordinal);
+        var thinkIndex = text.IndexOf(format.ThinkClose, StringComparison.Ordinal);
         if (thinkIndex >= 0)
         {
             reasoning = text[..thinkIndex].Trim();
-            text = text[(thinkIndex + QwenSpecialTokens.ThinkEnd.Length)..];
+            text = text[(thinkIndex + format.ThinkClose.Length)..];
             thinkingClosed = true;
         }
         else
@@ -34,12 +37,12 @@ public static class QwenOutputParser
             // выдаёт tool_call без think-close. Если вывод оканчивается tool_call-end,
             // мысль явно была (всё до первого tool_call): вставляем think-close перед
             // первым tool_call и перепарсиваем исправленный текст.
-            var firstCall = text.IndexOf(QwenSpecialTokens.ToolCallStart, StringComparison.Ordinal);
+            var firstCall = text.IndexOf(format.ToolCallOpen, StringComparison.Ordinal);
             if (firstCall >= 0
-                && text.EndsWith(QwenSpecialTokens.ToolCallEnd, StringComparison.Ordinal))
+                && text.EndsWith(format.ToolCallClose, StringComparison.Ordinal))
             {
-                text = text[..firstCall] + QwenSpecialTokens.ThinkEnd + "\n\n" + text[firstCall..];
-                return ParseAssistant(text);
+                text = text[..firstCall] + format.ThinkClose + "\n\n" + text[firstCall..];
+                return ParseAssistant(text, format);
             }
             reasoning = text.Trim();
             text = string.Empty;
@@ -65,13 +68,13 @@ public static class QwenOutputParser
 
         while (true)
         {
-            var open = text.IndexOf(QwenSpecialTokens.ToolCallStart, searchFrom, StringComparison.Ordinal);
+            var open = text.IndexOf(format.ToolCallOpen, searchFrom, StringComparison.Ordinal);
             if (open < 0)
             {
                 break;
             }
-            var innerStart = open + QwenSpecialTokens.ToolCallStart.Length;
-            var close = text.IndexOf(QwenSpecialTokens.ToolCallEnd, innerStart, StringComparison.Ordinal);
+            var innerStart = open + format.ToolCallOpen.Length;
+            var close = text.IndexOf(format.ToolCallClose, innerStart, StringComparison.Ordinal);
             if (close < 0)
             {
                 break;
@@ -84,7 +87,7 @@ public static class QwenOutputParser
                 }
                 toolCalls.Add(call);
             }
-            searchFrom = close + QwenSpecialTokens.ToolCallEnd.Length;
+            searchFrom = close + format.ToolCallClose.Length;
         }
 
         return new ChatMessage
@@ -158,4 +161,5 @@ public static class QwenOutputParser
         call = new ToolCall { Name = name, Arguments = arguments };
         return true;
     }
+
 }

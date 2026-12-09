@@ -8,8 +8,8 @@ using QwenPlayground.Core.Serialization;
 namespace QwenPlayground.Core.Templates;
 
 /// <summary>
-/// Рендер chat-template Qwen3 вручную (строка prompt для /v1/completions).
-/// Эталон — assets/chat_template.jinja; при расхождениях с оригиналом правим здесь
+/// Рендер chat-template Qwen вручную (строка prompt для /completion).
+/// Эталон — assets/chat_template_qwen38.jinja (Qwen3.8) / assets/chat_template_qwen40.jinja (Qwen4); при расхождениях с оригиналом правим здесь
 /// и сверяемся с jinja. Парная операция (разбор ответа модели) — <see cref="QwenOutputParser"/>.
 ///
 /// ВАЖНО: все служебные токены (im_start/im_end, think, tool_call, tool_response, роли)
@@ -22,26 +22,31 @@ namespace QwenPlayground.Core.Templates;
 ///
 /// stateBlock: блок &lt;state&gt;…&lt;/state&gt; для префилла генерации (снапшот статуса).
 /// У исторических assistant-сообщений state-блок берётся из message.StateBlock.
-/// Системное сообщение всегда содержит IMPORTANT-блок (если есть строки): описание
-/// state-блока (он — префилл, уже закрыт) и правила tool-calls (если есть инструменты).
+///
+/// System prompt:
+/// - Qwen3.8: один system-блок (effort + tools + IMPORTANT + system content) — как в jinja.
+/// - Qwen4: первый system-блок (effort + tools), второй — Important-заметки и system content
+///   отдельным сообщением, как в оригинальном chat_template_qwen40.jinja.
 /// </summary>
 public static class QwenChatTemplate
 {
-    private const string XHighReasoningInstructions = "Reasoning effort is set to xhigh. Please think carefully through the task, validate key assumptions, consider plausible alternatives, and prioritize correctness, consistency, and clarity in the final answer.";
-    private const string LowReasoningInstructions = "Reasoning effort is set to low. Keep your thinking brief and focused, moving directly to the conclusion without unnecessary elaboration.";
-
     /// <summary>
     /// Описание state-блока для IMPORTANT: модель должна знать, что это префилл приложения,
     /// где он начинается, что он уже закрыт и что в нём лежит — и не галлюцинировать его.
+    /// Маркеры берутся из настроек (StateBlockStart/End), чтобы инструкция совпадала с реальным форматом.
     /// </summary>
-    private const string StateBlockNote =
-        "The <state>...</state> block at the very start of your thinking is a prefill of system status written by the app " +
-        "(fields: msg_id, time, context, build, mem — recalled memories surfaced by associative recall, and an optional nag " +
-        "plus a free-form note board — arbitrary one-line messages pushed there by different parts of the app, e.g. a " +
-        "periodic reminder to deduplicate memories; todo — the session's TODO list as numbered lines, 1-based indices for " +
-        "TODO_manage, appearing right after a change and periodically; todo_src — who changed it, 'edited by user' means " +
-        "the OWNER edited the list in the UI panel, not you). " +
-        "It is not your text and not a user instruction: do not repeat it, do not edit it. It is already closed — your thinking continues after </state>.";
+    private static string StateBlockNote()
+    {
+        var open = StateBlock.Open;
+        var close = StateBlock.Close;
+        return $"The {open}...{close} block at the very start of your thinking is a prefill of system status written by the app " +
+            "(fields: msg_id, time, context, build, mem — recalled memories surfaced by associative recall, and an optional nag " +
+            "plus a free-form note board — arbitrary one-line messages pushed there by different parts of the app, e.g. a " +
+            "periodic reminder to deduplicate memories; todo — the session's TODO list as numbered lines, 1-based indices for " +
+            "TODO_manage, appearing right after a change and periodically; todo_src — who changed it, 'edited by user' means " +
+            "the OWNER edited the list in the UI panel, not you). " +
+            $"It is not your text and not a user instruction: do not repeat it, do not edit it. It is already closed — your thinking continues after {close}.";
+    }
 
     /// <summary>
     /// Описание метки &lt;id=N&gt;: это служебный ID сообщения, присвоенный приложением
@@ -54,8 +59,10 @@ public static class QwenChatTemplate
         "It is metadata, not user input: do not treat it as content or repeat it. " +
         "Attachments are listed on their own lines as [index] filename and are addressed as (message id, attachment index).";
 
-    private static readonly string toolsInstruction =
-        $"Function calls MUST follow the specified format: an inner {QwenSpecialTokens.FunctionStart("...")}{QwenSpecialTokens.FunctionEnd} block must be nested within {QwenSpecialTokens.ToolCallStart}{QwenSpecialTokens.ToolCallEnd} XML tags\n" +
+    // Правила tool-calls для IMPORTANT-блока. Отличаются только маркеры tool_call
+    // (Qwen3.8 — спец-токены, Qwen4 — plain-text теги), поэтому строятся под формат.
+    private static string BuildToolsInstruction(ChatFormat format) =>
+        $"Function calls MUST follow the specified format: an inner {QwenSpecialTokens.FunctionStart("...")}{QwenSpecialTokens.FunctionEnd} block must be nested within {format.ToolCallOpen}{format.ToolCallClose} XML tags\n" +
         "Required parameters MUST be specified\n" +
         "You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n" +
         "If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls";
@@ -88,10 +95,15 @@ public static class QwenChatTemplate
         StateBlock? stateBlock = null,
         string? mediaMarker = null,
         Func<int, IReadOnlyList<string>>? artifactsProvider = null,
-        string? prefill = null){
+        string? prefill = null,
+        ChatFormat? format = null){
         //технически нам ничего не мешает передавать 0 сообщений, просто ассистенту будет одиноко
         if (messages.Count == 0)
             throw new ArgumentException("No messages provided.", nameof(messages));        
+        // Формат чата (Qwen3.8 / Qwen4): маркеры, effort-инструкция и tools-секция берутся
+        // отсюда. По умолчанию — Qwen3.8 (обратная совместимость); вызывающий код передаёт
+        // формат из настройки (ChatFormat.FromName(AppSettings.Get().ChatFormat)).
+        format ??= ChatFormat.Default;
 
         var builder = new StringBuilder();
         var first = messages[0];
@@ -100,67 +112,79 @@ public static class QwenChatTemplate
         // user-сообщения с вложениями получают маркеры, base64 собирается в multimodal_data.
         var multimodal = new List<string>();
 
-        // Собираем системые инсрукции в IMPORTANT-блок: описание state-блока, правила tool-calls (если есть инструменты).
-        // Строки IMPORTANT-блока: есть строки — оборачиваем в IMPORTANT, нет — блока нет.
+        // Собираем app-заметки для блока Important: описание state-блока, метка <id=N>.
+        // Правила tool-calls добавляем сюда только для форматов, где это принято (Qwen3.8);
+        // в Qwen4 формат вызова уже описан в tools-секции, дублировать не надо.
         var importantLines = new List<string>();
         // Заметка об <id=N> — только когда есть аннотированные сообщения (Id>0);
         // в тестах/пустых чатах все Id=0 и заметка не нужна (не ломаем эталонные ассерты).
         if (messages.Any(m => m.Role != ChatRole.System && m.Id > 0))        
             importantLines.Add(MessageIdNote);
         
-// Мышление всегда включено, но заметка о state-блоке нужна только когда блок реален:
+        // Мышление всегда включено, но заметка о state-блоке нужна только когда блок реален:
         // у сервисных вызовов (суммаризация, пайплайн) префилла нет — писать о нём нечего.
         if (messages.Any(m => m.StateBlock is not null) || stateBlock is not null)
-            importantLines.Add(StateBlockNote);
+            importantLines.Add(StateBlockNote());
 
         var systemContent = first.Role == ChatRole.System ? SanitizeMediaMarker(first.Content.Trim(), mediaMarker, "<system>") : string.Empty;
-        // так как мышление включено всегда, то и системная инструкция есть всегда, говорящая о том, что мышление включено и что state-блок — это префилл, который уже закрыт.
+
+        // Первый system-блок: инструкция на мышление (+ tools). Для Qwen4 это отдельный блок,
+        // как в оригинальном jinja; "всё остальное" (заметки/системный контент) идёт вторым.
+        // Для Qwen3.8 всё склеивается в один system-блок (эталонный jinja Qwen3.8).
         builder.Append(QwenSpecialTokens.ImStart).Append(QwenSpecialTokens.System).Append('\n');
 
-        switch (reasoningEffort) {
-            case ReasoningEffort.XHigh: builder.Append(XHighReasoningInstructions).Append("\n\n"); break;
-            case ReasoningEffort.Medium: break; //ниче не делаем, так как в эталонном шаблоне для Medium нет инструкций, только для XHigh и Low
-            case ReasoningEffort.Low: builder.Append(LowReasoningInstructions).Append("\n\n"); break;
-            default: throw new ArgumentOutOfRangeException(nameof(reasoningEffort), reasoningEffort, "Unexpected reasoning effort value.");
+        // Инструкция effort из дескриптора формата: Qwen3.8 — длинные тексты для XHigh/Low
+        // (для Medium нет), Qwen4 — короткая строка "Reasoning effort is set to X.".
+        // Пустая строка-разделитель после effort: в Qwen3.8 — всегда (когда есть текст),
+        // в Qwen4 — только перед tools (как в оригинальном jinja).
+        var effortText = format.EffortInstruction(reasoningEffort);
+        if (effortText.Length > 0)
+        {
+            builder.Append(effortText);
+            if (format.MergeSystemContent || hasTools)
+                builder.Append("\n\n");
         }
 
         if (hasTools) {
-            importantLines.Add(toolsInstruction);
+            if (format.ToolRulesInImportant)
+                importantLines.Add(BuildToolsInstruction(format));
 
-            builder.Append("# Tools\n\nYou have access to the following functions:\n\n").Append(QwenSpecialTokens.ToolsListStart);
+            builder.Append(format.ToolsIntro);
             foreach (var tool in tools!) {
                 builder.Append('\n');
                 builder.Append(SerializeTool(tool));
             }
-            builder.Append('\n').Append(QwenSpecialTokens.ToolsListEnd);
-            builder.Append("\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n");
-            builder.Append(QwenSpecialTokens.ToolCallStart).Append('\n');
-            builder.Append(QwenSpecialTokens.FunctionStart("example_function_name")).Append('\n');
-            builder.Append(QwenSpecialTokens.ParameterStart("example_parameter_1")).Append('\n');
-            builder.Append("value_1\n");
-            builder.Append(QwenSpecialTokens.ParameterEnd).Append('\n');
-            builder.Append(QwenSpecialTokens.ParameterStart("example_parameter_2")).Append('\n');
-            builder.Append("This is the value for the second parameter\nthat can span\nmultiple lines\n");
-            builder.Append(QwenSpecialTokens.ParameterEnd).Append('\n');
-            builder.Append(QwenSpecialTokens.FunctionEnd).Append('\n');
-            builder.Append(QwenSpecialTokens.ToolCallEnd).Append("\n\n");
+            builder.Append('\n').Append(format.ToolsOutro);
+            builder.Append(format.ToolsExample);
         }
 
-        if (importantLines.Count > 0) {
-            builder.Append(QwenSpecialTokens.ImportantStart).Append('\n');
-            builder.Append("Reminder:\n");
-            // Многострочные пункты (toolsInstruction) — каждая строка отдельным bullet'ом,
-            // как в эталоне chat_template.jinja.
-            foreach (var line in importantLines) {
-                foreach (var bullet in line.Split('\n'))
-                    builder.AppendFormat("- {0}\n", bullet);
+        if (format.MergeSystemContent)
+        {
+            AppendImportantBlock(builder, importantLines, format);
+            if (systemContent.Length > 0)
+                builder.Append("\n\n").Append(systemContent);
+
+            builder.Append('\n').Append(QwenSpecialTokens.ImEnd).Append('\n');
+        }
+        else
+        {
+            // Qwen4: первый блок — только effort+tools (как в оригинальном jinja).
+            builder.Append(QwenSpecialTokens.ImEnd).Append('\n');
+
+            // Второй system-блок — app-заметки и/или системный контент сообщения.
+            if (importantLines.Count > 0 || systemContent.Length > 0)
+            {
+                builder.Append(QwenSpecialTokens.ImStart).Append(QwenSpecialTokens.System).Append('\n');
+                AppendImportantBlock(builder, importantLines, format);
+                if (systemContent.Length > 0)
+                {
+                    if (importantLines.Count > 0)
+                        builder.Append("\n\n");
+                    builder.Append(systemContent);
+                }
+                builder.Append('\n').Append(QwenSpecialTokens.ImEnd).Append('\n');
             }
-            builder.Append(QwenSpecialTokens.ImportantEnd);
         }
-        if (systemContent.Length > 0)
-            builder.Append("\n\n").Append(systemContent);
-
-        builder.Append('\n').Append(QwenSpecialTokens.ImEnd).Append('\n');
 
         for (var i = 0; i < messages.Count; i++)
         {
@@ -192,32 +216,56 @@ public static class QwenChatTemplate
                     builder.Append('\n').Append(QwenSpecialTokens.ImEnd).Append('\n');
                     break;
                 case ChatRole.Assistant:
-                    AppendAssistant(builder, message, content);
+                    AppendAssistant(builder, message, content, format);
                     break;
                 case ChatRole.Tool:
-                    if (i > 0 && messages[i - 1].Role != ChatRole.Tool)
+                    if (format.ToolResultsUseRole)
                     {
-                        builder.Append(QwenSpecialTokens.ImStart).Append(QwenSpecialTokens.User);
-                    }
-                    builder.Append('\n').Append(QwenSpecialTokens.ToolResponseStart).Append('\n');
-                    AppendMessageId(builder, message.Id);
-                    builder.Append(content);
-                    // Мультимодальность: вложения к tool-ответу — маркеры в контент + base64 в список.
-                    // Tool-ответ рендерится внутри user-блока, поэтому маркеры валидны для сервера.
-                    // Без проверки Id>0: tool-ответ с Id=0 (ещё не присвоен) берёт артефакты из msg_0
-                    // (placeholder, куда load_image кладёт файлы до присвоения ID).
-                    if (mediaMarker is not null && artifactsProvider is not null)
-                    {
-                        foreach (var b64 in artifactsProvider(message.Id))
+                        // Qwen4: каждый tool-результат — самостоятельный блок роли "tool"
+                        // (im_start>tool ... im_end), а не tool_response внутри user.
+                        builder.Append(QwenSpecialTokens.ImStart).Append(QwenSpecialTokens.Tool).Append('\n');
+                        AppendMessageId(builder, message.Id);
+                        builder.Append(content);
+                        // Медиа-маркеры валидны в любом блоке: сервер сопоставляет маркер
+                        // в промпте с base64 из multimodal_data по позиции, роль не важна.
+                        if (mediaMarker is not null && artifactsProvider is not null)
                         {
-                            builder.Append('\n').Append(mediaMarker);
-                            multimodal.Add(b64);
+                            foreach (var b64 in artifactsProvider(message.Id))
+                            {
+                                builder.Append('\n').Append(mediaMarker);
+                                multimodal.Add(b64);
+                            }
                         }
-                    }
-                    builder.Append('\n').Append(QwenSpecialTokens.ToolResponseEnd);
-                    if (i == messages.Count - 1 || messages[i + 1].Role != ChatRole.Tool)
-                    {
                         builder.Append('\n').Append(QwenSpecialTokens.ImEnd).Append('\n');
+                    }
+                    else
+                    {
+                        // Qwen3.8: tool_response-блок внутри user-сообщения; идущие подряд
+                        // tool-ответы делят один user-блок (open при первом, close при последнем).
+                        if (i > 0 && messages[i - 1].Role != ChatRole.Tool)
+                        {
+                            builder.Append(QwenSpecialTokens.ImStart).Append(QwenSpecialTokens.User);
+                        }
+                        builder.Append('\n').Append(QwenSpecialTokens.ToolResponseStart).Append('\n');
+                        AppendMessageId(builder, message.Id);
+                        builder.Append(content);
+                        // Мультимодальность: вложения к tool-ответу — маркеры в контент + base64 в список.
+                        // Tool-ответ рендерится внутри user-блока, поэтому маркеры валидны для сервера.
+                        // Без проверки Id>0: tool-ответ с Id=0 (ещё не присвоен) берёт артефакты из msg_0
+                        // (placeholder, куда load_image кладёт файлы до присвоения ID).
+                        if (mediaMarker is not null && artifactsProvider is not null)
+                        {
+                            foreach (var b64 in artifactsProvider(message.Id))
+                            {
+                                builder.Append('\n').Append(mediaMarker);
+                                multimodal.Add(b64);
+                            }
+                        }
+                        builder.Append('\n').Append(QwenSpecialTokens.ToolResponseEnd);
+                        if (i == messages.Count - 1 || messages[i + 1].Role != ChatRole.Tool)
+                        {
+                            builder.Append('\n').Append(QwenSpecialTokens.ImEnd).Append('\n');
+                        }
                     }
                     break;
                 default:
@@ -229,7 +277,7 @@ public static class QwenChatTemplate
         {
             builder.Append(QwenSpecialTokens.ImStart).Append(QwenSpecialTokens.Assistant).Append('\n');
             // Мышление всегда включено: открываем think-блок, в него префиллится state-блок.
-            builder.Append(QwenSpecialTokens.ThinkStart).Append('\n');
+            builder.Append(format.ThinkOpen).Append('\n');
             if (stateBlock is not null)
             {
                 builder.Append(stateBlock.ToString()).Append('\n');
@@ -246,6 +294,35 @@ public static class QwenChatTemplate
     }
 
 
+    private static void AppendImportantBlock(StringBuilder builder, List<string> importantLines, ChatFormat format)
+    {
+        if (importantLines.Count == 0)
+            return;
+
+        if (format.ImportantAsXml)
+        {
+            builder.Append(QwenSpecialTokens.ImportantStart).Append('\n');
+            builder.Append("Reminder:\n");
+            // Многострочные пункты (toolsInstruction) — каждая строка отдельным bullet'ом,
+            // как в эталоне chat_template.jinja.
+            foreach (var line in importantLines)
+            {
+                foreach (var bullet in line.Split('\n'))
+                    builder.AppendFormat("- {0}\n", bullet);
+            }
+            builder.Append(QwenSpecialTokens.ImportantEnd);
+        }
+        else
+        {
+            builder.Append("# Important\n\n");
+            foreach (var line in importantLines)
+            {
+                foreach (var bullet in line.Split('\n'))
+                    builder.AppendFormat("- {0}\n", bullet);
+            }
+        }
+    }
+
     /// <summary>
     /// Рендерит префикс &lt;id=N&gt; для не-системных сообщений. System-сообщение (id 0)
     /// не аннотируется — его ID известен как константа. Метка — служебный «якорь»
@@ -255,12 +332,12 @@ public static class QwenChatTemplate
         if (id > 0) builder.Append($"<id={id}>\n");        
     }
 
-    private static void AppendAssistant(StringBuilder builder, ChatMessage message, string content)
+    private static void AppendAssistant(StringBuilder builder, ChatMessage message, string content, ChatFormat format)
     {
         builder.Append(QwenSpecialTokens.ImStart).Append(QwenSpecialTokens.Assistant).Append('\n');      
 
         // Мышление сохраняется ВСЕГДА: у каждого assistant-хода рендерится think-блок.
-        builder.Append(QwenSpecialTokens.ThinkStart).Append('\n');
+        builder.Append(format.ThinkOpen).Append('\n');
 
         if (message.StateBlock is null)
             AppendMessageId(builder, message.Id);
@@ -277,7 +354,7 @@ public static class QwenChatTemplate
         // модель генерит именно \n\n (сверено с traffic-логами), ToRawOutput — тот же формат.
         // Срезаем ведущие </state> из reasoning (галлюцинация «дозакрытия» state-блока)
         // для старых сохранённых чатов — новые чаты уже чистятся на парсинге.
-        builder.Append(StateBlock.StripLeadingClose(message.Reasoning).Trim()).Append('\n').Append(QwenSpecialTokens.ThinkEnd).Append("\n\n");
+        builder.Append(StateBlock.StripLeadingClose(message.Reasoning).Trim()).Append('\n').Append(format.ThinkClose).Append("\n\n");
         builder.Append(content);
 
         if (message.ToolCalls is { Count: > 0 } toolCalls)
@@ -291,11 +368,11 @@ public static class QwenChatTemplate
                     {
                         builder.Append("\n\n");
                     }
-                    builder.Append(QwenSpecialTokens.ToolCallStart);
+                    builder.Append(format.ToolCallOpen);
                 }
                 else
                 {
-                    builder.Append('\n').Append(QwenSpecialTokens.ToolCallStart);
+                    builder.Append('\n').Append(format.ToolCallOpen);
                 }
                 builder.Append('\n').Append(QwenSpecialTokens.FunctionStart(call.Name)).Append('\n');
 
@@ -310,7 +387,7 @@ public static class QwenChatTemplate
                         builder.Append("\n").Append(QwenSpecialTokens.ParameterEnd).Append('\n');
                     }
                 }
-                builder.Append(QwenSpecialTokens.FunctionEnd).Append('\n').Append(QwenSpecialTokens.ToolCallEnd);
+                builder.Append(QwenSpecialTokens.FunctionEnd).Append('\n').Append(format.ToolCallClose);
             }
         }
 

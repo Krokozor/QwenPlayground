@@ -113,6 +113,27 @@ public sealed class SettingsViewModel : ObservableObject {
         set => Set(S.ContextSize, value, (s, v) => s.ContextSize = v);
     }
 
+    /// <summary>
+    /// Формат чата — управляет разметкой рендера/парсинга (см. <see cref="QwenPlayground.Core.Templates.ChatFormat"/>):
+    /// "qwen38" (дефолт, обратная совместимость) / "qwen4". Переключение ручное; неизвестное значение → qwen38.
+    /// </summary>
+    public string ChatFormat {
+        get => S.ChatFormat;
+        set => Set(S.ChatFormat, value, (s, v) => s.ChatFormat = v);
+    }
+
+    /// <summary>Маркер начала state-блока (дефолт &lt;state&gt;). Пустое значение при рендере/парсе трактуется как дефолт.</summary>
+    public string StateBlockStart {
+        get => S.StateBlockStart;
+        set => Set(S.StateBlockStart, value, (s, v) => s.StateBlockStart = v);
+    }
+
+    /// <summary>Маркер конца state-блока (дефолт &lt;/state&gt;). Пустое значение при рендере/парсе трактуется как дефолт.</summary>
+    public string StateBlockEnd {
+        get => S.StateBlockEnd;
+        set => Set(S.StateBlockEnd, value, (s, v) => s.StateBlockEnd = v);
+    }
+
     /// <summary>Оценка токенов одной картинки для бюджет-гварды (см. AppSettings.ImageTokensMax).</summary>
     public int ImageTokensMax {
         get => S.ImageTokensMax;

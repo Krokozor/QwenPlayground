@@ -5,8 +5,13 @@ using QwenPlayground.Core.Templates;
 
 namespace QwenPlayground.Core.Tests;
 
-public sealed class QwenChatTemplateTests
+public sealed class QwenChatTemplateTests : IDisposable
 {
+    private readonly IDisposable _markers = QwenPlayground.Core.MetaInfo.StateBlock.PushMarkers(
+        QwenPlayground.Core.MetaInfo.StateBlock.DefaultOpen,
+        QwenPlayground.Core.MetaInfo.StateBlock.DefaultClose);
+
+    public void Dispose() => _markers.Dispose();
     private static readonly IReadOnlyList<ToolDefinition> Tools = new List<ToolDefinition>
     {
         new()
@@ -351,5 +356,59 @@ public sealed class QwenChatTemplateTests
 
         Assert.Contains(marker, result.Prompt);
         Assert.DoesNotContain("[media marker]", result.Prompt);
+    }
+
+    // ── Qwen4-формат ──────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Render_Qwen4_ToolResult_UsesToolRoleBlock()
+    {
+        var messages = new List<ChatMessage>
+        {
+            ChatMessage.System("You are Qwen."),
+            ChatMessage.User("Read the file."),
+            new ChatMessage
+            {
+                Role = ChatRole.Assistant,
+                Content = "",
+                ToolCalls = new List<ToolCall>
+                {
+                    new() { Name = "read_file", Arguments = JsonNode.Parse("""{"path":"/tmp/a.txt"}""")! }
+                }
+            },
+            ChatMessage.Tool("file contents")
+        };
+
+        var result = QwenChatTemplate.Render(messages, Tools, addGenerationPrompt: false, format: ChatFormat.Qwen4).Prompt;
+
+        // Qwen4: tool-результат — самостоятельный блок роли tool (не tool_response внутри user).
+        Assert.Contains(QwenSpecialTokens.ImStart + QwenSpecialTokens.Tool + "\nfile contents\n" + QwenSpecialTokens.ImEnd, result);
+        Assert.DoesNotContain(QwenSpecialTokens.ToolResponseStart, result);
+        Assert.DoesNotContain(QwenSpecialTokens.ToolResponseEnd, result);
+    }
+
+    [Fact]
+    public void Render_Qwen4_SystemBlock_UsesShortEffortInstruction()
+    {
+        var messages = new List<ChatMessage> { ChatMessage.User("Hello") };
+
+        var result = QwenChatTemplate.Render(messages, addGenerationPrompt: false,
+            reasoningEffort: ReasoningEffort.Medium, format: ChatFormat.Qwen4).Prompt;
+
+        // Qwen4: короткая инструкция "Reasoning effort is set to <effort>." (Medium → high).
+        Assert.Contains("Reasoning effort is set to high.", result);
+        // Длинной qwen38-инструкции xhigh здесь нет.
+        Assert.DoesNotContain("Please think carefully through the task", result);
+    }
+
+    [Fact]
+    public void ChatFormat_FromName_MapsConfiguredValues()
+    {
+        Assert.Same(ChatFormat.Qwen4, ChatFormat.FromName("qwen4"));
+        Assert.Same(ChatFormat.Qwen4, ChatFormat.FromName("QWEN4"));
+        Assert.Same(ChatFormat.Qwen38, ChatFormat.FromName("qwen38"));
+        Assert.Same(ChatFormat.Qwen38, ChatFormat.FromName("3.8"));
+        Assert.Same(ChatFormat.Default, ChatFormat.FromName(null));
+        Assert.Same(ChatFormat.Default, ChatFormat.FromName("garbage"));
     }
 }

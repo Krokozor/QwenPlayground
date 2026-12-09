@@ -15,12 +15,18 @@ namespace QwenPlayground.Core.Templates;
 /// </summary>
 public sealed class ThinkStreamSplitter
 {
-    private const string ThinkClose = "</think>";
+    private readonly string _thinkClose;
 
     private readonly StringBuilder _reasoning = new();
     private readonly StringBuilder _content = new();
     private string _tail = string.Empty;
     private bool _closed;
+
+    public ThinkStreamSplitter(ChatFormat? format = null)
+    {
+        format ??= ChatFormat.Default;
+        _thinkClose = format.ThinkClose;
+    }
 
     /// <summary>Закрылся ли think-блок (после этого всё идёт в контент).</summary>
     public bool ThinkClosed => _closed;
@@ -71,17 +77,17 @@ public sealed class ThinkStreamSplitter
         }
 
         var combined = _tail + chunk;
-        var index = combined.IndexOf(ThinkClose, StringComparison.Ordinal);
+        var index = combined.IndexOf(_thinkClose, StringComparison.Ordinal);
         if (index >= 0)
         {
             _reasoning.Append(combined, 0, index);
-            _content.Append(combined[(index + ThinkClose.Length)..].TrimStart('\n'));
+            _content.Append(combined[(index + _thinkClose.Length)..].TrimStart('\n'));
             _tail = string.Empty;
             _closed = true;
             return;
         }
 
-        var keep = Math.Min(combined.Length, ThinkClose.Length - 1);
+        var keep = Math.Min(combined.Length, _thinkClose.Length - 1);
         var safe = combined.Length - keep;
         if (safe > 0)
         {

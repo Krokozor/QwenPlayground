@@ -56,7 +56,7 @@ public sealed class TurnViewViewModel {
         var turn = new TurnState { Continued = continued };
         if (continued is not null) {
             turn.CurrentAssistant = _messages[^1];
-            turn.Raw.Append(continued.ToRawOutput());
+            turn.Raw.Append(continued.ToRawOutput(ChatFormat.FromName(AppSettings.Get().ChatFormat)));
         }
         var outcome = await _runtime.Turns.RunTurnAsync(continueLastAssistant, e => DispatchEvent(turn, e));
         if (turn.PendingTool is not null && (outcome.Canceled || outcome.Error is not null)) {
@@ -190,7 +190,7 @@ public sealed class TurnViewViewModel {
         if (currentAssistant is null || raw.Trim().Length == 0) {
             return;
         }
-        var partial = QwenOutputParser.ParseAssistant(raw);
+        var partial = QwenOutputParser.ParseAssistant(raw, ChatFormat.FromName(AppSettings.Get().ChatFormat));
         partial.ToolCalls = null;
         partial.Generation = null;
         if (continued is not null) {

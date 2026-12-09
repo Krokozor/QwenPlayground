@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using QwenPlayground.Core.Chat;
 using QwenPlayground.Core.Crash;
+using QwenPlayground.Core.Settings;
 
 namespace QwenPlayground.Core.Templates;
 
@@ -63,7 +64,8 @@ public static class StructuredCompletion
         // ReasoningEffort.Medium намеренно: в эталонном шаблоне для него НЕТ инструкции («думай больше/меньше»),
         // модель опирается на тренировочное поведение — меньше ошибок, чем на low, меньше разгона, чем на xhigh.
         return QwenChatTemplate.Render(request, tools: [FinishTool], addGenerationPrompt: true,
-            reasoningEffort: ReasoningEffort.Medium, prefill: Prefill).Prompt;
+            reasoningEffort: ReasoningEffort.Medium, prefill: Prefill,
+            format: ChatFormat.FromName(AppSettings.Get().ChatFormat)).Prompt;
     }
 
     /// <summary>
@@ -78,7 +80,7 @@ public static class StructuredCompletion
         {
             return null;
         }
-        var parsed = QwenOutputParser.ParseAssistant(raw);
+        var parsed = QwenOutputParser.ParseAssistant(raw, ChatFormat.FromName(AppSettings.Get().ChatFormat));
         var call = parsed.ToolCalls?.FirstOrDefault(c => c.Name == ToolName);
         if (call?.Arguments is JsonObject arguments &&
             arguments[ResultParam] is JsonValue value)

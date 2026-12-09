@@ -7,14 +7,25 @@ public sealed class StructuredCompletionTests
     [Fact]
     public void Render_ContainsOneToolAndInstruction_AndNoStateNote()
     {
-        var prompt = StructuredCompletion.Render("Сделай резюме", "system-text");
+        // Тест про структуру (один тул, инструкция, без state-ноты), не про формат Qwen3.8/Qwen4:
+        // формат берётся из глобальных настроек, поэтому запиниваем Qwen3.8 in-memory (без Save).
+        var prev = QwenPlayground.Core.Settings.AppSettings.Get().ChatFormat;
+        try
+        {
+            QwenPlayground.Core.Settings.AppSettings.Get().ChatFormat = "qwen38";
+            var prompt = StructuredCompletion.Render("Сделай резюме", "system-text");
 
-        Assert.Contains(StructuredCompletion.ToolName, prompt);
-        Assert.Contains("You have access to the following functions:", prompt);
-        Assert.Contains("Submit your result by calling the submit_result tool", prompt);
-        Assert.StartsWith("<|im_start|>system", prompt);
-        // Сервисный вызов без state-блока: заметка о нём не должна попадать в промпт.
-        Assert.DoesNotContain("prefill of system status", prompt);
+            Assert.Contains(StructuredCompletion.ToolName, prompt);
+            Assert.Contains("You have access to the following functions:", prompt);
+            Assert.Contains("Submit your result by calling the submit_result tool", prompt);
+            Assert.StartsWith("<|im_start|>system", prompt);
+            // Сервисный вызов без state-блока: заметка о нём не должна попадать в промпт.
+            Assert.DoesNotContain("prefill of system status", prompt);
+        }
+        finally
+        {
+            QwenPlayground.Core.Settings.AppSettings.Get().ChatFormat = prev;
+        }
     }
 
     [Fact]

@@ -9,8 +9,13 @@ namespace QwenPlayground.Core.Tests;
 /// csharp.json в папке сессии), резолвер «трек → home-преднастройка → честная ошибка»,
 /// кандидаты csharp_track, статичная строка полки.
 /// </summary>
-public sealed class CSharpTrackingTests
+public sealed class CSharpTrackingTests : IDisposable
 {
+    private readonly IDisposable _markers = QwenPlayground.Core.MetaInfo.StateBlock.PushMarkers(
+        QwenPlayground.Core.MetaInfo.StateBlock.DefaultOpen,
+        QwenPlayground.Core.MetaInfo.StateBlock.DefaultClose);
+    public void Dispose() => _markers.Dispose();
+
     // ─────────────────────────── CSharpSessionTrack (per-chat) ───────────────────────────
 
     [Fact]

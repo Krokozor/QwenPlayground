@@ -35,4 +35,12 @@ public interface ICompletionSource : IDisposable
 
     /// <summary>Точное количество токенов текста; null — сервер не дал число.</summary>
     Task<int?> CountTokensAsync(string text, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Восстановить полный raw-вывод последнего ответа/стрима по output token-ids
+    /// (спец-токены, стрипнутые из <c>content</c>, возвращаются через <c>/detokenize</c>).
+    /// null — источник не умеет/нет токенов; потребитель падает обратно на аккумулированную строку.
+    /// </summary>
+    Task<string?> GetLastRawTextAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult<string?>(null);
 }

@@ -32,7 +32,7 @@ public sealed record MultimodalContext(
             var result = new List<string>();
             foreach (var path in store.GetArtifacts(msgId))
             {
-                if (File.Exists(path))
+                if (File.Exists(path) && MessageMetaStore.IsImageArtifact(path))
                 {
                     result.Add(Convert.ToBase64String(File.ReadAllBytes(path)));
                 }

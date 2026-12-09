@@ -220,4 +220,27 @@ public sealed class QwenOutputParserTests
         Assert.Equal("just reasoning", message.Reasoning);
         Assert.Equal("content here", message.Content);
     }
+
+    [Fact]
+    public void Parse_Qwen4_ExtractsReasoningAndToolCall()
+    {
+        // Маркеры Qwen4 совпадают с Qwen3.8 (ThinkStart/ThinkEnd/ToolCallStart/ToolCallEnd),
+        // но разбор идёт явно через дескриптор формата — проверяем проводку format-параметра.
+        var raw = "I should read it."
+            + "\n" + QwenSpecialTokens.ThinkEnd
+            + "\n\n"
+            + QwenSpecialTokens.ToolCallStart + "\n"
+            + QwenSpecialTokens.FunctionStart("read_file") + "\n"
+            + QwenSpecialTokens.ParameterStart("path") + "\n/tmp/a.txt\n"
+            + QwenSpecialTokens.ParameterEnd + "\n"
+            + QwenSpecialTokens.FunctionEnd + "\n"
+            + QwenSpecialTokens.ToolCallEnd;
+
+        var message = QwenOutputParser.ParseAssistant(raw, ChatFormat.Qwen4);
+
+        Assert.Equal("I should read it.", message.Reasoning);
+        var call = Assert.Single(message.ToolCalls!);
+        Assert.Equal("read_file", call.Name);
+        Assert.Equal("/tmp/a.txt", call.Arguments["path"]!.GetValue<string>());
+    }
 }

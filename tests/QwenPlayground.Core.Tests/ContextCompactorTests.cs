@@ -5,8 +5,11 @@ using QwenPlayground.Core.MetaInfo;
 
 namespace QwenPlayground.Core.Tests;
 
-public sealed class ContextCompactorTests
+public sealed class ContextCompactorTests : IDisposable
 {
+    private readonly IDisposable _markers = StateBlock.PushMarkers(StateBlock.DefaultOpen, StateBlock.DefaultClose);
+    public void Dispose() => _markers.Dispose();
+
     [Fact]
     public void Boundary_KeepsTailAroundKeepRatio()
     {

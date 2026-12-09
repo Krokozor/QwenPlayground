@@ -48,6 +48,7 @@ public sealed class ServiceCompletionClient
         int? slotId = null)
     {
         var raw = new StringBuilder();
+        string? rawReconstructed = null;
         using (var client = _createSource(_endpoint()))
         {
             var options = _optionsFactory();
@@ -66,8 +67,10 @@ public sealed class ServiceCompletionClient
             {
                 DiagnosticsLog.Log($"ServiceCompletionClient: stream ABORTED by server ({raw.Length} chars accumulated) — result likely incomplete");
             }
+            // Qwen4: content стрипнут; восстановить raw для StructuredCompletion.ExtractResult.
+            rawReconstructed = await client.GetLastRawTextAsync(cancellationToken);
         }
-        var output = raw.ToString();
+        var output = !string.IsNullOrEmpty(rawReconstructed) ? rawReconstructed : raw.ToString();
         TrafficLog.Log(prompt, output);
         return output;
     }

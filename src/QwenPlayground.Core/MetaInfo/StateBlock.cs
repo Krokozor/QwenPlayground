@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using QwenPlayground.Core.Settings;
 
 namespace QwenPlayground.Core.MetaInfo;
 
@@ -30,16 +31,59 @@ namespace QwenPlayground.Core.MetaInfo;
 /// </summary>
 public sealed class StateBlock
 {
-    public const string Open = "<state>";
-    public const string Close = "</state>";
+    /// <summary>Канонические маркеры по умолчанию (совместимость со старыми сообщениями/логами).</summary>
+    public const string DefaultOpen = "<state>";
+    public const string DefaultClose = "</state>";
+
+    // Тестовый/контекстный override (AsyncLocal, чтобы не течь между параллельными тестами).
+    private static readonly System.Threading.AsyncLocal<(string Open, string Close)?> MarkerOverride = new();
+
+    /// <summary>Фиксирует маркеры для текущего async-контекста (тесты). Возвращает IDisposable для сброса.</summary>
+    internal static IDisposable PushMarkers(string open, string close)
+    {
+        var previous = MarkerOverride.Value;
+        MarkerOverride.Value = (open, close);
+        return new MarkerScope(previous);
+    }
+
+    private sealed class MarkerScope((string Open, string Close)? previous) : IDisposable
+    {
+        public void Dispose() => MarkerOverride.Value = previous;
+    }
+
+    /// <summary>Текущий маркер начала (из настроек; пустое значение → дефолт).</summary>
+    public static string Open => MarkerOverride.Value?.Open ?? NormalizeMarker(AppSettings.Get().StateBlockStart, DefaultOpen);
+
+    /// <summary>Текущий маркер конца (из настроек; пустое значение → дефолт).</summary>
+    public static string Close => MarkerOverride.Value?.Close ?? NormalizeMarker(AppSettings.Get().StateBlockEnd, DefaultClose);
+
+    private static string NormalizeMarker(string? value, string fallback) =>
+        string.IsNullOrEmpty(value) ? fallback : value;
+
+    private static (string Open, string Close)[] MarkerPairs()
+    {
+        var open = Open;
+        var close = Close;
+        if (string.Equals(open, DefaultOpen, StringComparison.Ordinal) &&
+            string.Equals(close, DefaultClose, StringComparison.Ordinal))
+        {
+            return new[] { (DefaultOpen, DefaultClose) };
+        }
+        // Настроенная пара — первой (актуальный формат), каноническая — fallback для старых сообщений.
+        if (string.Equals(close, DefaultClose, StringComparison.Ordinal))
+        {
+            return new[] { (open, close) };
+        }
+        return new[] { (open, close), (DefaultOpen, DefaultClose) };
+    }
 
     /// <summary>
-    /// Срезает ведущие </state> из reasoning: модель иногда «дозакрывает» state-блок
+    /// Срезает ведущие маркеры конца state-блока из reasoning: модель иногда «дозакрывает» state-блок
     /// (уже закрытый приложением) рефлексивно, и это улетает в контекст, подкармливая
-    /// галлюцинацию (~1 из 7 чатов; чаты с </state></state> теряют стабильность). Срез
+    /// галлюцинацию (~1 из 7 чатов; чаты с дублированным закрывающим маркером теряют стабильность). Срез
     /// только у начала (не глобальный replace), чтобы не задеть легитимное упоминание
-    /// тега в тексте мыслей. Применяется на парсинге (QwenOutputParser) и рендере
-    /// (QwenChatTemplate) — для новых и старых чатов.
+    /// маркера в тексте мыслей. Применяется на парсинге (QwenOutputParser) и рендере
+    /// (QwenChatTemplate) — для новых и старых чатов. Учитывает настроенный маркер и канонический дефолт.
     /// </summary>
     public static string StripLeadingClose(string? reasoning)
     {
@@ -51,11 +95,18 @@ public sealed class StateBlock
         while (true)
         {
             var trimmed = result.TrimStart();
-            if (trimmed.StartsWith(Close, StringComparison.Ordinal))
+            var matched = false;
+            foreach (var pair in MarkerPairs())
             {
-                result = trimmed[Close.Length..];
+                var close = pair.Close;
+                if (trimmed.StartsWith(close, StringComparison.Ordinal))
+                {
+                    result = trimmed[close.Length..];
+                    matched = true;
+                    break;
+                }
             }
-            else
+            if (!matched)
             {
                 break;
             }
@@ -94,7 +145,11 @@ public sealed class StateBlock
     /// <summary>Пары воспоминаний, которые надмозг счёл похожими: модель мерджит или разводит.</summary>
     public List<MemoryPair> SimilarPairs { get; set; } = new();
 
-    /// <summary>Периодическое напоминание про менеджмент памяти (mem_nag).</summary>
+    /// <summary>
+    /// Периодическое напоминание про менеджмент памяти; эмитится как `mem_nag=`, НО текущий
+    /// <see cref="StateBlockBuilder"/> это поле не заполняет: память-наг доставляет
+    /// `MemorySurfacer` через `note=memory:...`. `mem_nag=` оставлено для совместимости/ручного вывода.
+    /// </summary>
     public string? MemoryNag { get; set; }
 
     /// <summary>Напоминание про sanity_check при долгой работе без самопроверки (nag).</summary>
@@ -275,36 +330,47 @@ public sealed class StateBlock
             return (null, text ?? string.Empty);
         }
         var trimmed = text.TrimStart();
-        if (!trimmed.StartsWith(Open, StringComparison.Ordinal))
+        foreach (var pair in MarkerPairs())
         {
-            return (null, text);
+            if (!trimmed.StartsWith(pair.Open, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var end = trimmed.IndexOf(pair.Close, pair.Open.Length, StringComparison.Ordinal);
+            if (end < 0)
+            {
+                continue;
+            }
+            var block = trimmed[..(end + pair.Close.Length)];
+            var rest = trimmed[(end + pair.Close.Length)..].TrimStart();
+            // Галлюцинация модели: после префилла блока она иногда дублирует закрывающий
+            // маркер (Close) — второй раз. Дубль остаётся в rest → попадает в Reasoning →
+            // перерисовывается в истории на каждом рендере → модель видит его и повторяет
+            // (самоподкрепляющийся цикл). Выковыриваем ВЕДУЩИЙ дубль: он почти никогда не
+            // бывает реальным контентом (модель редко начинает ответ с закрывающего маркера),
+            // так что ложное срабатывание исключено. Дальнейшие вхождения не трогаем.
+            foreach (var closePair in MarkerPairs())
+            {
+                if (rest.StartsWith(closePair.Close, StringComparison.Ordinal))
+                {
+                    rest = rest[closePair.Close.Length..].TrimStart();
+                    break;
+                }
+            }
+            return (FromBlock(block, pair.Open, pair.Close), rest);
         }
-        var end = trimmed.IndexOf(Close, Open.Length, StringComparison.Ordinal);
-        if (end < 0)
-        {
-            return (null, text);
-        }
-        var block = trimmed[..(end + Close.Length)];
-        var rest = trimmed[(end + Close.Length)..].TrimStart();
-        // Галлюцинация модели: после префилла блока она иногда дублирует закрывающий
-        // тег (Close) — второй раз. Дубль остаётся в rest → попадает в Reasoning →
-        // перерисовывается в истории на каждом рендере → модель видит его и повторяет
-        // (самоподкрепляющийся цикл). Выковыриваем ВЕДУЩИЙ дубль: он почти никогда не
-        // бывает реальным контентом (модель редко начинает ответ с закрывающего тега),
-        // так что ложное срабатывание исключено. Дальнейшие вхождения не трогаем.
-        if (rest.StartsWith(Close, StringComparison.Ordinal))
-        {
-            rest = rest[Close.Length..].TrimStart();
-        }
-        return (FromBlock(block), rest);
+        return (null, text);
     }
 
     /// <summary>Разбирает блок (с тегами) в объект. Не распарсилось — null.</summary>
-    private static StateBlock? FromBlock(string block)
+    private static StateBlock? FromBlock(string block, string open, string close)
     {
         var state = new StateBlock();
         var any = false;
-        foreach (var line in block[Open.Length..^Close.Length].Split('\n'))
+        var inner = block.Length >= open.Length + close.Length
+            ? block[open.Length..^close.Length]
+            : string.Empty;
+        foreach (var line in inner.Split('\n'))
         {
             var trimmed = line.Trim();
             if (trimmed.Length == 0)

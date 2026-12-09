@@ -35,6 +35,12 @@ public sealed class LlmCompletionClient : ICompletionSource
     /// <inheritdoc cref="ICompletionSource.LastStreamAborted"/>
     public bool LastStreamAborted { get; private set; }
 
+    // ids сгенерированных токенов последнего ответа/стрима (llama.cpp return_tokens).
+    private readonly List<int> _lastOutputTokens = new();
+
+    /// <summary>ids вывода последнего ответа/стрима (return_tokens); пусто — сервер не отдал.</summary>
+    public IReadOnlyList<int> LastOutputTokens => _lastOutputTokens;
+
     public LlmCompletionClient(string baseAddress, HttpMessageHandler? handler = null)
     {
         _baseAddress = baseAddress.TrimEnd('/');
@@ -69,9 +75,19 @@ public sealed class LlmCompletionClient : ICompletionSource
         var text = root.TryGetProperty("content", out var contentElement)
             ? contentElement.GetString() ?? string.Empty
             : string.Empty;
+        // output token-ids (return_tokens): спец-токены, стрипнутые из content, восстановим через /detokenize.
+        _lastOutputTokens.Clear();
+        if (root.TryGetProperty("tokens", out var tokEl) && tokEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var t in tokEl.EnumerateArray())
+            {
+                if (t.ValueKind == JsonValueKind.Number && t.TryGetInt32(out var id)) _lastOutputTokens.Add(id);
+            }
+        }
         LastUsage = ParseNativeUsage(root);
+        var rawText = await ReconstructRawAsync(text, cancellationToken);
         DiagnosticsLog.Log($"LLM: POST /completion done ({sw.ElapsedMilliseconds}ms, {text.Length} chars, tokens={LastUsage?.PromptTokens}/{LastUsage?.CompletionTokens})");
-        return new CompletionResult(text, LastUsage);
+        return new CompletionResult(text, LastUsage, rawText, _lastOutputTokens.Count > 0 ? _lastOutputTokens.ToArray() : null);
     }
 
     public async IAsyncEnumerable<string> StreamAsync(
@@ -101,6 +117,7 @@ public sealed class LlmCompletionClient : ICompletionSource
         using var reader = new StreamReader(stream);
 
         var sawStop = false;
+        _lastOutputTokens.Clear();
         while (await reader.ReadLineAsync(cancellationToken) is { } line)
         {
             if (!line.StartsWith("data:", StringComparison.Ordinal))
@@ -130,6 +147,23 @@ public sealed class LlmCompletionClient : ICompletionSource
                 if (usage is not null)
                 {
                     LastUsage = usage;
+                }
+                
+                // Проверяем есть ли stop:true в этом чанке
+                var isFinalChunk = root.TryGetProperty("stop", out var stopEl) && stopEl.ValueKind == JsonValueKind.True;
+                
+                // output token-ids per chunk (return_tokens in streaming too).
+                // llama.cpp стандарт: каждый чанк содержит только НОВЫЙ токен.
+                // ВАЖНО: Strata в финальном чанке (stop:true) дублирует ВСЕ токены - пропускаем его.
+                if (!isFinalChunk && root.TryGetProperty("tokens", out var tokEl) && tokEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var t in tokEl.EnumerateArray())
+                    {
+                        if (t.ValueKind == JsonValueKind.Number && t.TryGetInt32(out var id)) 
+                        {
+                            _lastOutputTokens.Add(id);
+                        }
+                    }
                 }
                 if (root.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String)
                 {
@@ -187,7 +221,9 @@ public sealed class LlmCompletionClient : ICompletionSource
         {
             // add_special: false — считаем ровно то, что уйдёт в /completion (сырой рендер
             // промпта уже содержит спецтокены как текст; BOS/шаблон сервер добавит сам при евале).
-            using var content = JsonContent(new JsonObject { ["content"] = text, ["add_special"] = false });
+            // add_special:false + parse_special:true — спец-токены (<|im_end|>, <think>, <tool_call>, …)
+            // в rendered-промпте считаются как control-токены, как при реальном /completion.
+            using var content = JsonContent(new JsonObject { ["content"] = text, ["add_special"] = false, ["parse_special"] = true });
             using var response = await _http.PostAsync(Url("tokenize"), content, cancellationToken);
             if (response.IsSuccessStatusCode)
             {
@@ -235,6 +271,42 @@ public sealed class LlmCompletionClient : ICompletionSource
 
         DiagnosticsLog.Log($"LLM: POST /tokenize done ({sw.ElapsedMilliseconds}ms, result=null)");
         return null;
+    }
+
+    /// <summary>
+    /// <summary>
+    /// Восстановить raw-вывод из output token-ids через /detokenize; null — токенов нет / ошибка.
+    /// </summary>
+    public async Task<string?> GetLastRawTextAsync(CancellationToken cancellationToken = default)
+    {
+        return _lastOutputTokens.Count == 0 ? null : await DetokenizeAsync(_lastOutputTokens, cancellationToken);
+    }
+
+    private async Task<string> ReconstructRawAsync(string fallback, CancellationToken cancellationToken)
+    {
+        if (_lastOutputTokens.Count == 0) return fallback;
+        var s = await DetokenizeAsync(_lastOutputTokens, cancellationToken);
+        return string.IsNullOrEmpty(s) ? fallback : s;
+    }
+
+    private async Task<string?> DetokenizeAsync(IReadOnlyList<int> ids, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var arr = new JsonArray();
+            foreach (var id in ids) arr.Add(id);
+            using var content = JsonContent(new JsonObject { ["tokens"] = arr });
+            using var response = await _http.PostAsync(Url("detokenize"), content, cancellationToken);
+            if (!response.IsSuccessStatusCode) return null;
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            return document.RootElement.TryGetProperty("content", out var s) ? s.GetString() : null;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or TimeoutException)
+        {
+            DiagnosticsLog.Log($"LLM: /detokenize failed — raw reconstruction skipped: {ex.Message}");
+            return null;
+        }
     }
 
     /// <summary>
@@ -294,7 +366,9 @@ public sealed class LlmCompletionClient : ICompletionSource
             ["min_p"] = options.MinP,
             ["repeat_penalty"] = options.RepeatPenalty,
             ["stop"] = stop,
-            ["stream"] = stream
+            ["stream"] = stream,
+            // return_tokens: output token-ids (спец-токены, стрипнутые из content, восстановим /detokenize).
+            ["return_tokens"] = true
         };
         if (options.Seed is { } seed)
         {
