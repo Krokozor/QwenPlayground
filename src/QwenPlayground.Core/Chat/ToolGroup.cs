@@ -47,5 +47,29 @@ public enum ToolGroup
     /// Почта (IMAP/SMTP): входящие в state-блоке, тулы для чтения/отправки/архивации.
     /// Настройки — AppSettings.Mail (MailSettings, settings.json); OAuth2 для Google.
     /// </summary>
-    Mail = 7
+    Mail = 7,
+
+    /// <summary>
+    /// Интерактивная консоль (Windows ConPTY): pty_start/pty_send/pty_read — процесс на
+    /// псевдоконсоли (настоящий терминал: ReadConsole, «нажмите любую клавишу», stdin,
+    /// экран). Трекинг — общий с shell detach (лог в сессии, уведомление о выходе).
+    /// </summary>
+    Console = 8,
+
+    /// <summary>
+    /// QCP (Qwen Context Protocol, docs/QCP.md): НАШИ внешние модули (Sandbox3D и будущие) —
+    /// в отличие от MCP (сторонние серверы). length-prefixed кадры, capabilities, 0..N
+    /// бинарных фреймов (рендеры), events (wake), ambient state. Тулы namespaced
+    /// {module}_{tool}; модуль может будить агента событиями.
+    /// </summary>
+    Qcp = 9,
+
+    /// <summary>
+    /// Погонщик субагентов (spawn_subagent — always-on вход; эта полка — управление):
+    /// subagent_send / subagent_status / subagent_read / subagent_continue / subagent_todo.
+    /// Субагенты — персистентные чаты на диске, «свободно плавающие» (без ownership):
+    /// любой чат может вести любой субагент по sessionId. Авто-активируется при спавне
+    /// (настройка SubagentShelfAutoActivate).
+    /// </summary>
+    Subagents = 10
 }

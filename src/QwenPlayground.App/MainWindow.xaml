@@ -86,6 +86,9 @@
             <TabItem Header="Диагностика">
                 <views:DiagnosticsView DataContext="{Binding Diagnostics}" />
             </TabItem>
+            <TabItem Header="Процессы">
+                <views:ProcessesView DataContext="{Binding Processes}" />
+            </TabItem>
             <TabItem Header="Браузер">
                 <views:BrowserView />
             </TabItem>
