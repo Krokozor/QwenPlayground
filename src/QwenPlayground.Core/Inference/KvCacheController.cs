@@ -24,13 +24,20 @@ namespace QwenPlayground.Core.Inference;
 /// </summary>
 public sealed class KvCacheController
 {
-    private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(600) };
+    private static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(600);
+    private static readonly HttpClient SharedHttp = new() { Timeout = HttpTimeout };
 
     private readonly Func<string> _endpoint;
+    private readonly HttpClient _http;
 
-    public KvCacheController(Func<string>? endpoint = null)
+    public KvCacheController(Func<string>? endpoint = null, HttpMessageHandler? handler = null)
     {
         _endpoint = endpoint ?? (() => Settings.AppSettings.Get().Endpoint);
+        // handler — точка для тестов (FakeHandler): в проде SharedHttp (общий пул соединений,
+        // 600s таймаут). Иначе класс непроверяем без живого llama.cpp.
+        _http = handler is not null
+            ? new HttpClient(handler) { Timeout = HttpTimeout }
+            : SharedHttp;
     }
 
     private string Base => _endpoint().TrimEnd('/');
@@ -47,7 +54,7 @@ public sealed class KvCacheController
     {
         try
         {
-            using var response = await SharedHttp.GetAsync($"{Base}/slots", cancellationToken);
+            using var response = await _http.GetAsync($"{Base}/slots", cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 return [];
@@ -102,7 +109,7 @@ public sealed class KvCacheController
         try
         {
             using var content = new StringContent(body.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
-            using var response = await SharedHttp.PostAsync(
+            using var response = await _http.PostAsync(
                 $"{Base}/slots/{slotId}?action={action}", content, cancellationToken);
             var payload = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)

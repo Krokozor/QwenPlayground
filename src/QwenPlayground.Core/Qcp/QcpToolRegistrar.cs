@@ -130,7 +130,9 @@ public static class QcpToolRegistrar
     /// through untouched, and an unparseable value stays a string (the module applies its default).
     /// Built-in tools are NOT affected (they receive the raw string arguments and parse them leniently).
     /// </summary>
-    private static JsonObject? CoerceArguments(JsonObject? arguments, JsonObject? schema)
+    /// <remarks>internal (not private) so QcpToolRegistrarTests can pin the coercion table
+    /// directly — this is the bughunt iter-4 BUG 1 fix and must not regress.</remarks>
+    internal static JsonObject? CoerceArguments(JsonObject? arguments, JsonObject? schema)
     {
         if (arguments is null) return null;
         if (schema?["properties"] is not JsonObject props) return arguments;
@@ -169,7 +171,12 @@ public static class QcpToolRegistrar
             }
             else
             {
-                result[key] = value;
+                // Already typed (number/bool/object/array/null): re-parse into a detached
+                // node. Assigning the original throws "The node already has a parent" —
+                // it still belongs to `arguments`. (Unreachable in the normal string-only
+                // tool-call flow, but the documented contract is "typed values pass
+                // through", so make it true.)
+                result[key] = value is null ? null : JsonNode.Parse(value.ToJsonString());
             }
         }
         return result;
