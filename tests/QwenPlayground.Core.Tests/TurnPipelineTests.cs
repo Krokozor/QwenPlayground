@@ -16,7 +16,10 @@ namespace QwenPlayground.Core.Tests;
 /// TurnPipeline: оркестрация хода без LLM (шов runLoop — скриптованные события).
 /// Проверяется: бюджет-проверка до FSM, переходы FSM, доставка событий в sink,
 /// итог (окно/отмена/ошибка), флаг continue, состав запроса (каталог, тулы main-сессии).
+/// [Collection("memory-settings")] — пишет LastSessionId (глобальный синглтон):
+/// параллельно с ChatSessionsTests/SessionControllerTests гонится.
 /// </summary>
+[Collection("memory-settings")]
 public sealed class TurnPipelineTests : IDisposable
 {
     private readonly string _root;

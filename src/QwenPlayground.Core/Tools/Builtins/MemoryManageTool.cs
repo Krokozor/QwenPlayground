@@ -121,7 +121,7 @@ public sealed class MemoryManageTool : AgentTool
             }
 
             default:
-                return "memory_manage: unknown action. Use: pairs | inspect | not_similar | merge | delete | clear.";
+                return "memory_manage: unknown action. Use: pairs | inspect | probe | scan | not_similar | merge | delete | clear.";
         }
     }
 
@@ -178,7 +178,7 @@ public sealed class MemoryManageTool : AgentTool
         // Если в Distinct — не трогаем.
         if (pairs.IsDistinct(a, b))
         {
-            return "memory_manage probe: this pair is marked as Distinct (not similar). Use 'not_similar' undo or clear to re-evaluate.";
+            return "memory_manage probe: this pair is already marked Distinct (not similar).";
         }
 
         // Компаньон-модель не настроена — пробу некуда слать (не best-effort, сообщаем явно).

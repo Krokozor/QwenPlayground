@@ -143,6 +143,35 @@ public sealed class StateBlockBuilderTests
     }
 
     [Fact]
+    public void BuildConsumeFalse_CountingRender_DoesNotDrainAnnouncementBoard_NorAssignPendingIds()
+    {
+        // Мелкая починка (пункт A): «подсчётный» рендер токенов НЕ теряет анонсы и НЕ трогает id.
+        QwenPlayground.Core.MetaInfo.AnnouncementBoard.Clear();
+        QwenPlayground.Core.MetaInfo.AnnouncementBoard.Push("memory", "nag me");
+        var builder = new StateBlockBuilder(
+            _log.AssignPendingIds,
+            () => _log.NextMessageId,
+            () => _effectiveSize,
+            _serverProps,
+            () => _log,
+            () => _surfaced,
+            [_announcer, new QwenPlayground.Core.MetaInfo.BoardAnnouncer()],
+            () => _pendingPairs);
+        _log.Add(new ChatMessage { Role = ChatRole.User, Content = "вопрос" });
+        var pendingBefore = _log.Count;
+
+        var counted = builder.Build(consume: false); // counting-render
+        Assert.Contains(counted.Notes, n => n.Contains("nag me"));      // анонс виден в подсчётном рендере
+        Assert.Single(QwenPlayground.Core.MetaInfo.AnnouncementBoard.Snapshot()); // НЕ выемано
+        Assert.Equal(pendingBefore, _log.Count);                         // _assignPendingIds не вызван
+
+        var rendered = builder.Build(consume: true); // реальный render
+        Assert.Contains(rendered.Notes, n => n.Contains("nag me"));      // анонс всё ещё есть
+        Assert.Empty(QwenPlayground.Core.MetaInfo.AnnouncementBoard.Snapshot());  // выемано ровно один раз
+        QwenPlayground.Core.MetaInfo.AnnouncementBoard.Clear();
+    }
+
+    [Fact]
     public void BuildInfo_Null_WithoutDeployedRun()
     {
         var builder = Create();

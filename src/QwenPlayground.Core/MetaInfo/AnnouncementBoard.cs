@@ -37,6 +37,9 @@ public static class AnnouncementBoard
         }
     }
 
+    /// <summary>Текущие анонсы без выема (для «подсчётного» рендера, который не должен терять доску).</summary>
+    public static IReadOnlyList<StateAnnounce> Snapshot() => Queue.ToArray();
+
     /// <summary>Выгребает очередь (вызывает адаптер-анонсер при сборке блока).</summary>
     public static IReadOnlyList<StateAnnounce> Drain()
     {
@@ -58,5 +61,8 @@ public static class AnnouncementBoard
 /// </summary>
 public sealed class BoardAnnouncer : IStateAnnouncer
 {
-    public IReadOnlyList<StateAnnounce> GetAnnounces() => AnnouncementBoard.Drain();
+    // Мелкая починка (пункт A): НЕ выемать очередь здесь. `StateBlockBuilder` сам делает
+    // `AnnouncementBoard.Drain()` ровно один раз и только на реальном рендере (consume=true),
+    // иначе «подсчётный» рендер (token-count) тихо съедал бы анонсы.
+    public IReadOnlyList<StateAnnounce> GetAnnounces() => AnnouncementBoard.Snapshot();
 }

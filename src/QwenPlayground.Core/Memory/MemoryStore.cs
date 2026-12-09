@@ -61,6 +61,11 @@ public sealed class MemoryStore
     /// </summary>
     public bool Update(MemoryItem item)
     {
+        if (!IsSafeId(item.Id))
+        {
+            NoteConflict(item, "недопустимый id факта (path traversal)");
+            return false;
+        }
         var file = Path.Combine(_directory, item.Id + ".json");
         if (!File.Exists(file))
         {
@@ -88,14 +93,19 @@ public sealed class MemoryStore
 
     private static void NoteConflict(MemoryItem item, string reason)
     {
-        AppEventLog.Log($"memory: Update({item.Id[..8]}) отклонён — {reason}; " +
+        var shortId = item.Id is { Length: > 0 } ? item.Id[..Math.Min(8, item.Id.Length)] : item.Id ?? string.Empty;
+        AppEventLog.Log($"memory: Update({shortId}) отклонён — {reason}; " +
                         "устаревший снимок не перезаписал актуальное состояние");
     }
 
     private void Save(MemoryItem item)
     {
+        if (!IsSafeId(item.Id))
+        {
+            throw new ArgumentException("invalid memory id", nameof(item));
+        }
         // Единая точка записи (Add и Update сходятся сюда) — один ассерт закрывает обе.
-        UiThreadPolicy.Assert($"MemoryStore.Save({item.Id[..8]})");
+        UiThreadPolicy.Assert($"MemoryStore.Save({item.Id[..Math.Min(8, item.Id.Length)]})");
         AtomicFile.WriteAllText(Path.Combine(_directory, item.Id + ".json"),
             Security.SecretRedactor.Redact(JsonSerializer.Serialize(item, JsonOptions)));
         RebuildIndex();
@@ -103,6 +113,10 @@ public sealed class MemoryStore
 
     public bool Remove(string id)
     {
+        if (!IsSafeId(id))
+        {
+            return false;
+        }
         UiThreadPolicy.Assert($"MemoryStore.Remove({id[..Math.Min(8, id.Length)]})");
         var file = Path.Combine(_directory, id + ".json");
         if (!File.Exists(file))
@@ -116,6 +130,10 @@ public sealed class MemoryStore
 
     public MemoryItem? Get(string id)
     {
+        if (!IsSafeId(id))
+        {
+            return null;
+        }
         var file = Path.Combine(_directory, id + ".json");
         return File.Exists(file) ? JsonSerializer.Deserialize<MemoryItem>(File.ReadAllText(file)) : null;
     }
@@ -145,6 +163,18 @@ public sealed class MemoryStore
         }
         return items.OrderByDescending(i => i.CreatedAt).ToList();
     }
+
+    /// <summary>
+    /// id факта генерируется как Guid("N"), но id приходит и от агента (memory_delete/memory_get/memory_manage):
+    /// не дать выйти за пределы каталога памяти (path traversal) и не прочитать/удалить чужой файл.
+    /// </summary>
+    private static bool IsSafeId(string id)
+        => !string.IsNullOrWhiteSpace(id)
+           && id == Path.GetFileName(id)
+           && !Path.IsPathRooted(id)
+           && id.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
+           && id != "." && id != ".."
+           && !id.Contains("..", StringComparison.Ordinal);
 
     /// <summary>Пересобирает index.md: одна строка на память (id, категория, эмодзи, заголовок).</summary>
     public void RebuildIndex()

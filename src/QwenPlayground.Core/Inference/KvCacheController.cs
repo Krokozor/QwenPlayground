@@ -71,7 +71,10 @@ public sealed class KvCacheController
             }
             return result;
         }
-        catch (OperationCanceledException) { throw; }
+        // OperationCanceledException из-за НАШЕЙ отмены (cancellationToken) пробрасываем;
+        // TaskCanceledException от таймаута HttpClient (SharedHttp.Timeout) — не «отмена»,
+        // best-effort: возвращаем пусто. Фильтр `when`, иначе ветка TaskCanceledException недостижима.
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or IOException or TaskCanceledException)
         {
             return [];
@@ -112,7 +115,8 @@ public sealed class KvCacheController
             DiagnosticsLog.Log($"KV: /slots/{slotId}?action={action} → ok ({(DateTime.Now - started).TotalSeconds:F1}s) {summary}");
             return true;
         }
-        catch (OperationCanceledException) { throw; }
+        // См. GetSlotsAsync: пробрасываем только НАШУ отмену; таймаут HttpClient — best-effort false.
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or IOException or TaskCanceledException)
         {
             DiagnosticsLog.Log($"KV: /slots/{slotId}?action={action} → сетевая ошибка: {exception.Message}");

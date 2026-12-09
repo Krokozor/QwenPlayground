@@ -8,7 +8,11 @@ namespace QwenPlayground.Core.Tests;
 /// <summary>
 /// Жизненный цикл сессий на изолированном каталоге. Настройки (LastSessionId) — глобальный
 /// синглтон: тест сохраняет и восстанавливает значение, чтобы не протечь в соседей.
+/// [Collection("memory-settings")] — LastSessionId делят с SessionControllerTests и
+/// TurnPipelineTests: параллельный запуск этих классов гонится на синглтоне (флейк
+/// SaveThenLoad_RoundTrips_MessagesAndCounter: LastOpenedId «перепрыгивает» на чужой id).
 /// </summary>
+[Collection("memory-settings")]
 public sealed class ChatSessionsTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "qpw_sess_" + Guid.NewGuid().ToString("N"));

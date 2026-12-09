@@ -55,8 +55,11 @@ public sealed class AnnouncementBoardTests
     }
 
     [Fact]
-    public void BoardAnnouncer_DrainsThroughInterface()
+    public void BoardAnnouncer_SnapshotsThroughInterface_StateBlockBuilderDrainsOnce()
     {
+        // Мелкая починка (пункт A): BoardAnnouncer НЕ выемает очередь (Snapshot).
+        // Выем делает StateBlockBuilder.Drain ровно один раз на реальном render'е;
+        // иначе «подсчётный» рендер токенов тихо съедал бы анонсы.
         AnnouncementBoard.Clear();
         AnnouncementBoard.Push("via", "interface");
 
@@ -65,7 +68,9 @@ public sealed class AnnouncementBoardTests
         var announce = Assert.Single(announces);
         Assert.Equal("via", announce.Label);
         Assert.Equal("interface", Assert.Single(announce.Messages));
-        Assert.Empty(new BoardAnnouncer().GetAnnounces()); // второй дрейн — пусто
+        Assert.Single(new BoardAnnouncer().GetAnnounces()); // Snapshot: второй вызов НЕ пуст
+        Assert.Single(AnnouncementBoard.Drain());            // ручной Drain выемает
+        Assert.Empty(new BoardAnnouncer().GetAnnounces());   // после выема — пусто
         AnnouncementBoard.Clear();
     }
 }

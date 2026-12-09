@@ -46,6 +46,9 @@ public sealed class MemoryMergeTool : AgentTool
         {
             store.Update(merged);
         }
+        // Мелкая починка: чистим pairs.json от Distinct/Pending по удалённым idA/idB
+        // (отдельный memory_merge раньше оставлял висячие пары; memory_manage merge уже чистит).
+        new PairsStore(store.Root).Cleanup(store.List().Select(i => i.Id));
         return $"Merged {idA} + {idB} → {merged.Id}. Filed as: " +
                $"{MemoryClassifier.TopName(merged.CategoryLayers)} {MemoryClassifier.TopEmojiOf(merged.EmojiLayers)}";
     }

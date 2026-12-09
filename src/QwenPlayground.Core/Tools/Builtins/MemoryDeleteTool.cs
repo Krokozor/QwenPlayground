@@ -21,7 +21,14 @@ public sealed class MemoryDeleteTool : AgentTool
         {
             return Task.FromResult("memory_delete: поле пусто — укажи id из memories/index.md.");
         }
-        var removed = new MemoryStore().Remove(id);
+        var store = new MemoryStore();
+        var removed = store.Remove(id);
+        if (removed)
+        {
+            // Мелкая починка: чистим pairs.json от Distinct/Pending, ссылающихся на удалённый id
+            // (memory_manage delete уже делает это; отдельный memory_delete раньше оставлял мусор).
+            new PairsStore(store.Root).Cleanup(store.List().Select(i => i.Id));
+        }
         return Task.FromResult(removed
             ? $"Память {id} удалена."
             : $"Память {id} не найдена.");

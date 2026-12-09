@@ -25,6 +25,8 @@ public sealed class PromptPipeline
     private readonly Func<IReadOnlyList<ToolGroup>> _activeShelves;
     private readonly ServerProps _serverProps;
     private readonly Func<IReadOnlyList<ChatMessage>, StateBlock?> _stateBlock;
+    // Мелкая починка (пункт A): непотребляющий рендер state для подсчёта токенов.
+    private readonly Func<IReadOnlyList<ChatMessage>, StateBlock?> _stateBlockPure;
     private readonly Func<CancellationToken, Task<MultimodalContext?>> _multimodal;
     private readonly Func<string, ICompletionSource> _createSource;
     // Профиль-список инструментов (фаза 2, план 2026-09-28): тот же ToolsFor, что и ход —
@@ -40,7 +42,8 @@ public sealed class PromptPipeline
         Func<CancellationToken, Task<MultimodalContext?>> multimodal,
         Func<string, ICompletionSource>? createSource = null,
         Func<IReadOnlyList<ToolGroup>>? activeShelves = null,
-        Func<IReadOnlyList<ToolDefinition>>? advertisedTools = null)
+        Func<IReadOnlyList<ToolDefinition>>? advertisedTools = null,
+        Func<IReadOnlyList<ChatMessage>, StateBlock?>? stateBlockPure = null)
     {
         _conversation = conversation;
         // Единый с ходом резолвер системного промпта: идентичность main или цель сессии.
@@ -48,6 +51,7 @@ public sealed class PromptPipeline
         _tools = tools;
         _serverProps = serverProps;
         _stateBlock = stateBlock;
+        _stateBlockPure = stateBlockPure ?? stateBlock;
         _multimodal = multimodal;
         // Фабрика источников: по умолчанию llama.cpp-клиент; тесты подставляют заглушку.
         _createSource = createSource ?? (endpoint => new LlmCompletionClient(endpoint));
@@ -108,7 +112,8 @@ public sealed class PromptPipeline
         return messages.Count == 0
             ? string.Empty
             : QwenChatTemplate.Render(messages, AdvertisedTools,
-                addGenerationPrompt: true, reasoningEffort: AppSettings.Get().ReasoningEffort).Prompt;
+                addGenerationPrompt: true, reasoningEffort: AppSettings.Get().ReasoningEffort,
+                format: ChatFormat.FromName(AppSettings.Get().ChatFormat)).Prompt;
     }
 
     /// <summary>
@@ -118,22 +123,24 @@ public sealed class PromptPipeline
     public async Task<string> RenderNextAsync(CancellationToken cancellationToken)
     {
         var multimodal = await _multimodal(cancellationToken);
-        return await RenderNextAsync(multimodal, cancellationToken);
+        return await RenderNextAsync(multimodal, cancellationToken, consume: true);
     }
 
-    private async Task<string> RenderNextAsync(MultimodalContext? multimodal, CancellationToken cancellationToken)
+    private async Task<string> RenderNextAsync(MultimodalContext? multimodal, CancellationToken cancellationToken, bool consume = true)
     {
         var messages = BuildRenderMessages();
         if (messages.Count == 0)
         {
             return string.Empty;
         }
-        var stateBlock = _stateBlock(messages);
+        // Мелкая починка (пункт A): подсчёт токенов (consume=false) НЕ дренит AnnouncementBoard и не двигает _assignPendingIds.
+        var stateBlock = consume ? _stateBlock(messages) : _stateBlockPure(messages);
         return QwenChatTemplate.Render(messages, AdvertisedTools,
             addGenerationPrompt: true, reasoningEffort: AppSettings.Get().ReasoningEffort,
             stateBlock: stateBlock,
             mediaMarker: multimodal?.MediaMarker,
-            artifactsProvider: multimodal?.ArtifactsProvider).Prompt;
+            artifactsProvider: multimodal?.ArtifactsProvider,
+            format: ChatFormat.FromName(AppSettings.Get().ChatFormat)).Prompt;
     }
 
     /// <summary>
@@ -151,7 +158,8 @@ public sealed class PromptPipeline
     {
         await _serverProps.FetchAsync(AppSettings.Get().Endpoint, cancellationToken);
         var multimodal = await _multimodal(cancellationToken);
-        var prompt = await RenderNextAsync(multimodal, cancellationToken);
+        // Мелкая починка (пункт A): counting-render НЕ потребляет AnnouncementBoard / _assignPendingIds.
+        var prompt = await RenderNextAsync(multimodal, cancellationToken, consume: false);
         if (prompt.Length == 0)
         {
             return 0;

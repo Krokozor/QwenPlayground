@@ -55,11 +55,14 @@ public static class SelfBuildService
         // TRX-логгер: структурированный (локаль-независимый) список упавших тестов — для
         // отчёта «какой тест не прошёл» в начале. Консольный — для читаемого tail.
         var gateTrxPath = Path.Combine(versionDir, "gate-results.trx");
-        var gateArgs = $"test \"{SelfBuildPaths.TestProject}\" --nologo -v q --logger \"console;verbosity=normal\" --logger \"trx;LogFileName={gateTrxPath}\"";
+        // Мелкая починка (G): гейт тестирует ТО ЖЕ, что собралось для выкладки:
+        // `-c Release` (приложение собрано Release; раньше dotnet test гнал тесты в DEBUG!)
+        // + `--filter Category!=Live` (live-тесты на сеть не блокируют гейт; CONTRIBUTING).
+        var gateArgs = $"test \"{SelfBuildPaths.TestProject}\" -c Release --nologo -v q --filter \"Category!=Live\" --logger \"console;verbosity=normal\" --logger \"trx;LogFileName={gateTrxPath}\"";
 
         var gateLogPath = Path.Combine(versionDir, "gate.log");
         var gateSw = System.Diagnostics.Stopwatch.StartNew();
-        RebuildEventLog.App($"rebuild: {id}: test gate started (dotnet test, DEBUG)");
+        RebuildEventLog.App($"rebuild: {id}: test gate started (dotnet test, Release, Category!=Live)");
         var gate = await RunProcessAsync("dotnet", gateArgs, cancellationToken);
         var gateAttempt = 1;
         RebuildEventLog.App($"rebuild: {id}: test gate attempt 1 finished (exit {gate.ExitCode}, {gateSw.Elapsed.TotalSeconds:F1}s)");

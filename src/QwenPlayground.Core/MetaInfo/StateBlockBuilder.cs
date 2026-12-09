@@ -73,9 +73,25 @@ public sealed class StateBlockBuilder
     /// Используется пред-отправочным подсчётом токенов: образ блока должен совпадать
     /// с реальным рендером, но «показывать» воспоминания повторно он не вправе.
     /// </summary>
-    public StateBlock Build()
+    public StateBlock Build() => Build(consume: true);
+
+    /// <param name="consume">
+    /// Мелкая починка (пункт A): раньше «подсчётный» рендер (PromptPipeline.CountNextTokensAsync
+    /// → RenderNextAsync → _stateBlocks.Build) делал побочные эффекты — `_assignPendingIds()` +
+    /// `AnnouncementBoard.Drain()`, съедая анонсы, которые потом реальный render не видел.
+    /// <list type="bullet">
+    /// <item><c>consume=true</c> (реальный render): `_assignPendingIds()` + `AnnouncementBoard.Drain()` ровно один раз.</item>
+    /// <item><c>consume=false</c> (пред-отправочный подсчёт токенов / превью): чистая сборка без побочных эффектов;
+    /// `AnnouncementBoard` берётся `Snapshot()` и НЕ выемается.</item>
+    /// </list>
+    /// (Ранее док выше утверждал «чистая сборка», но код не соответствовал; теперь соответствует.)
+    /// </param>
+    public StateBlock Build(bool consume)
     {
-        _assignPendingIds();
+        if (consume)
+        {
+            _assignPendingIds();
+        }
         // Контекст в блоке — ТОЛЬКО фактический серверный счёт (/tokenize бюджета или
         // Generation последнего хода). Оценок chars/4 нет: не ответили — «неизвестно» (0).
         var context = _serverProps.LastActualPromptTokens(_conversation());
@@ -133,6 +149,13 @@ public sealed class StateBlockBuilder
         foreach (var note in notes.Take(MaxNotes))
         {
             state.AddNote(note);
+        }
+
+        // Мусорка (AnnouncementBoard) выемается ровно один раз и только на реальном render'е;
+        // `BoardAnnouncer` выше читал `Snapshot()`, поэтому consume=false ничего не теряет.
+        if (consume)
+        {
+            AnnouncementBoard.Drain();
         }
 
         // TODO-напоминание: снапшот с момента рендера (изменение/периодический интервал).

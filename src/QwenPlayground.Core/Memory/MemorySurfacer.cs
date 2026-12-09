@@ -44,8 +44,9 @@ public sealed class MemorySurfacer : IStateAnnouncer
 
     /// <summary>
     /// Наг для state-блока (null, пока не наступил интервал; память выключена — всегда null).
-    /// Текст — это заметка на «доске сообщений» (note=) блока, а не отдельное поле:
-    /// mem_nag вынесен в доску, чтобы блок оставался свободным для произвольных кусков.
+    /// Текст — это заметка на «доске сообщений» (`note=memory:...`) блока, а не отдельное поле
+    /// `mem_nag=`: память-наг вынесен в доску, чтобы блок оставался свободным для произвольных кусков.
+    /// Включается `MemoryNagEnabled`, интервал `MemoryNagIntervalRenders`, сброс `OnMemoryToolUsed`.
     /// </summary>
     public string? MemoryNag => AppSettings.Get().MemoryEnabled
         && AppSettings.Get().MemoryNagEnabled
