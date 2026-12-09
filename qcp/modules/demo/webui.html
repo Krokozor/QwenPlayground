@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QCP Demo Module — WebUI</title>
+<style>
+  :root {
+    --bg: #16181d; --panel: #1e2128; --panel2: #232730; --border: #31363f;
+    --text: #d7dae0; --muted: #8b919c; --accent: #648cff;
+    --out: #7ec87e; --in: #d8b45a; --json: #648cff; --bin: #7ec87e; --raw: #e06c75;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 12px 18px; background: var(--panel); border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 5;
+  }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--out); display: inline-block; }
+  .meta { color: var(--muted); font-size: 12px; font-family: Consolas, monospace; }
+  .layout { display: grid; grid-template-columns: 1fr 320px; gap: 14px; padding: 14px 18px; align-items: start; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .card h2 {
+    margin: 0; padding: 9px 14px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
+    color: var(--muted); background: var(--panel2); border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  /* Wire view */
+  #wire {
+    height: 62vh; overflow-y: auto; font-family: Consolas, "Courier New", monospace;
+    font-size: 12.5px; padding: 6px 0; background: #12141a;
+  }
+  .row { display: flex; gap: 8px; padding: 2px 12px; white-space: nowrap; align-items: baseline; }
+  .row:hover { background: #1a1d24; }
+  .seq { color: #565c66; min-width: 34px; text-align: right; }
+  .t { color: #565c66; min-width: 62px; }
+  .dir { min-width: 16px; font-weight: 700; }
+  .dir.out { color: var(--out); } .dir.in { color: var(--in); }
+  .badge {
+    min-width: 38px; text-align: center; border-radius: 4px; padding: 0 5px;
+    font-size: 10.5px; font-weight: 700; color: #10131a;
+  }
+  .badge.json { background: var(--json); } .badge.bin { background: var(--bin); } .badge.raw { background: var(--raw); }
+  .sum { color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+  .size { color: #565c66; margin-left: auto; padding-left: 10px; }
+  .empty { color: var(--muted); padding: 18px 14px; font-style: italic; }
+  /* Controls */
+  .group { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .group:last-child { border-bottom: none; }
+  .group h3 { margin: 0 0 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  button {
+    display: block; width: 100%; margin: 5px 0; padding: 8px 10px; text-align: left;
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; cursor: pointer; font-size: 13px; transition: background .12s, border-color .12s;
+  }
+  button:hover { background: #2b303b; border-color: #454c59; }
+  button:active { transform: translateY(1px); }
+  button.danger { border-color: #5a3a3f; } button.danger:hover { background: #3a262b; border-color: var(--raw); }
+  button .hint { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .state-row { display: flex; gap: 6px; }
+  input[type=text] {
+    flex: 1; padding: 8px 10px; background: #12141a; color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px; font-size: 13px;
+  }
+  input[type=text]:focus { outline: none; border-color: var(--accent); }
+  .state-row button { width: auto; margin: 0; padding: 8px 14px; }
+  .status { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; padding: 12px 14px; font-size: 12.5px; }
+  .status .k { color: var(--muted); }
+  .status .v { font-family: Consolas, monospace; word-break: break-all; }
+  #toast {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    background: var(--panel2); border: 1px solid var(--border); color: var(--text);
+    padding: 9px 16px; border-radius: 8px; font-size: 13px; opacity: 0; pointer-events: none;
+    transition: opacity .2s; z-index: 10;
+  }
+  #toast.show { opacity: 1; }
+  label.toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span>
+  <h1>QCP Demo Module — WebUI</h1>
+  <span class="meta" id="meta">подключение…</span>
+  <span style="margin-left:auto">
+    <label class="toggle"><input type="checkbox" id="autoscroll" checked> автопрокрутка</label>
+  </span>
+</header>
+
+<div class="layout">
+  <!-- Wire view -->
+  <div class="card">
+    <h2>
+      <span>Wire view — живые кадры QCP</span>
+      <span class="meta" id="wirecount">0</span>
+    </h2>
+    <div id="wire"><div class="empty">Кадров пока нет. Дерни фичу справа — или дождись tool-вызова от агента.</div></div>
+  </div>
+
+  <!-- Controls -->
+  <div>
+    <div class="card" style="margin-bottom:14px">
+      <h2>Фичи QCP</h2>
+
+      <div class="group">
+        <h3>События &amp; состояние</h3>
+        <button onclick="act('/api/emit_event','event test.event + PNG отправлен')">
+          ⚡ Emit event (+PNG)
+          <span class="hint">module-initiated event; будит агента, если он idle</span>
+        </button>
+        <button onclick="act('/api/spontaneous','spontaneous.event отправлен')">
+          🌱 Spontaneous event
+          <span class="hint">как spontaneous_event_emitter, но по кнопке</span>
+        </button>
+        <div class="state-row">
+          <input type="text" id="stateline" placeholder="state line…" value="scene=webui, objects=?">
+          <button onclick="setState()">→</button>
+        </div>
+        <span class="hint" style="color:var(--muted);font-size:11px">ambient state — виден агенту в &lt;state&gt; без tool call</span>
+      </div>
+
+      <div class="group">
+        <h3>Бинарные фреймы</h3>
+        <button onclick="act('/api/early_bin','BIN отправлен раньше envelope')">
+          ⏪ Early BIN
+          <span class="hint">BIN-кадр до своего envelope — буферизация по id</span>
+        </button>
+      </div>
+
+      <div class="group">
+        <h3>Chaos-режим <span style="color:var(--raw)">(устойчивость харнесса)</span></h3>
+        <button onclick="act('/api/bad_state','битый state отправлен (line=число)')">
+          🤪 Bad state
+          <span class="hint">payload.line — число, не строка; read-loop должен выжить</span>
+        </button>
+        <button onclick="act('/api/garbage','garbage отправлен в транспорт')">
+          🗑 Garbage
+          <span class="hint">не-кадровые байты в stdout; protocol-error handling</span>
+        </button>
+        <button class="danger" onclick="crash()">
+          💥 Crash
+          <span class="hint">убить процесс — тест auto-restart / liveness</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Статус</h2>
+      <div class="status">
+        <span class="k">модуль</span><span class="v" id="s-name">—</span>
+        <span class="k">версия</span><span class="v" id="s-version">—</span>
+        <span class="k">транспорт</span><span class="v" id="s-transport">—</span>
+        <span class="k">uptime</span><span class="v" id="s-uptime">—</span>
+        <span class="k">counter</span><span class="v" id="s-counter">—</span>
+        <span class="k">state</span><span class="v" id="s-state">—</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function () {
+  var lastSeq = 0;
+  var wire = document.getElementById('wire');
+  var wireCount = document.getElementById('wirecount');
+  var autoscroll = document.getElementById('autoscroll');
+  var toast = document.getElementById('toast');
+  var toastTimer = null;
+
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove('show'); }, 1800);
+  }
+  window.showToast = showToast;
+
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+
+  function renderEntry(e) {
+    var arrow = e.dir === 'out' ? '→' : '←';
+    var row = document.createElement('div');
+    row.className = 'row';
+    row.innerHTML =
+      '<span class="seq">' + e.seq + '</span>' +
+      '<span class="t">' + e.t.toFixed(3) + '</span>' +
+      '<span class="dir ' + e.dir + '">' + arrow + '</span>' +
+      '<span class="badge ' + e.kind + '">' + e.kind + '</span>' +
+      '<span class="sum">' + esc(e.summary) + '</span>' +
+      '<span class="size">' + e.size + 'b</span>';
+    return row;
+  }
+
+  function pollWire() {
+    fetch('/api/wire').then(function (r) { return r.json(); }).then(function (data) {
+      var entries = data.entries || [];
+      var fresh = entries.filter(function (e) { return e.seq > lastSeq; });
+      if (fresh.length === 0) return;
+      // Первый опрос — не показываем «empty», просто заполняем.
+      if (lastSeq === 0 && wire.querySelector('.empty')) wire.innerHTML = '';
+      var frag = document.createDocumentFragment();
+      fresh.forEach(function (e) { frag.appendChild(renderEntry(e)); lastSeq = e.seq; });
+      wire.appendChild(frag);
+      wireCount.textContent = entries.length;
+      if (autoscroll.checked) wire.scrollTop = wire.scrollHeight;
+    }).catch(function () { /* модуль упал — покажем точкой */ });
+  }
+
+  function pollStatus() {
+    fetch('/api/status').then(function (r) { return r.json(); }).then(function (s) {
+      document.getElementById('dot').style.background = 'var(--out)';
+      document.getElementById('meta').textContent =
+        s.name + ' v' + s.version + ' · ' + s.transport + ' · up ' + s.uptime + 's';
+      document.getElementById('s-name').textContent = s.name;
+      document.getElementById('s-version').textContent = s.version;
+      document.getElementById('s-transport').textContent = s.transport;
+      document.getElementById('s-uptime').textContent = s.uptime + 's';
+      document.getElementById('s-counter').textContent = s.counter;
+      document.getElementById('s-state').textContent = s.state_line || '—';
+    }).catch(function () {
+      document.getElementById('dot').style.background = 'var(--raw)';
+      document.getElementById('meta').textContent = 'модуль недоступен (упал? перезапусти)';
+    });
+  }
+
+  window.act = function (path, msg) {
+    fetch(path, { method: 'POST' }).then(function (r) { return r.json(); }).then(function () {
+      showToast(msg); pollWire();
+    }).catch(function () { showToast('ошибка запроса'); });
+  };
+  window.setState = function () {
+    var line = document.getElementById('stateline').value || 'state=webui';
+    fetch('/api/set_state', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ line: line })
+    }).then(function () { showToast('state установлен: ' + line); pollWire(); pollStatus(); })
+      .catch(function () { showToast('ошибка запроса'); });
+  };
+  window.crash = function () {
+    if (!confirm('Убить процесс модуля? (тест устойчивости харнесса)')) return;
+    fetch('/api/crash', { method: 'POST' }).catch(function () {});
+    showToast('крашу через 200 мс…');
+  };
+
+  setInterval(pollWire, 500);
+  setInterval(pollStatus, 2000);
+  pollWire(); pollStatus();
+})();
+</script>
+</body>
+</html>

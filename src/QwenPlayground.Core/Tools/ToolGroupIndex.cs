@@ -67,6 +67,46 @@ public static class ToolGroupIndex
             "in the session, survives restarts); the default is the QwenPlayground solution (harness). While " +
             "this shelf is active the current target is shown in the <state> block. Activate when the task " +
             "involves C# code analysis or refactoring.",
+
+        [ToolGroup.Desktop] =
+            "Real desktop automation outside the app window: mouse (click, double/triple/right-click, move, " +
+            "drag, scroll), keyboard (type, key with modifiers), full-screen and per-window screenshots, " +
+            "window management (list_windows, focus_window). Activate for GUI apps outside the built-in " +
+            "browser: games, native dialogs, other programs. For websites use the browser shelf instead.",
+
+        [ToolGroup.Mail] =
+            "IMAP/SMTP e-mail: check unread (mail_check), read a message (mail_read), send (mail_send), " +
+            "reply (mail_reply), move between folders (mail_move), download attachments " +
+            "(mail_download_attachment); mail_auth does the one-time OAuth2 login. Activate when the task " +
+            "involves e-mail.",
+
+        [ToolGroup.Console] =
+            "Interactive console control (Windows ConPTY): pty_start launches a process on a pseudo-console " +
+            "(a real terminal — console input via ReadConsole, 'Press any key to continue' prompts, stdin, " +
+            "screen output all work), pty_send types text and special keys into it, pty_read reads new output " +
+            "(per-process cursor). Processes are tracked like shell detach: log in the session folder, exit " +
+            "notification. Activate when you must INTERACT with a console program: installers with prompts, " +
+            "REPLs, 'press a key to continue' dialogs. For simple commands without interaction use the shell " +
+            "tool; for GUI apps (mouse clicks on windows) use the desktop shelf.",
+
+        [ToolGroup.Qcp] =
+            "QCP modules — our external processes (docs/QCP.md), unlike MCP (third-party servers): " +
+            "length-prefixed frames, capabilities, 0..N binary frames (renders), events that can wake you, " +
+            "ambient state in the <state> block. When activated, module tools appear as {module}_{tool} " +
+            "(e.g. sandbox3d_add_object). See the 'QCP Modules' table for connected modules. " +
+            "Management tools: qcp_status (diagnostics), qcp_reload (reconnect), qcp_disconnect " +
+            "(stop a module before rebuilding it; suppresses auto-restart). " +
+            "Activate when you need to work with an internal QCP module (e.g. 3D modeling).",
+
+        [ToolGroup.Subagents] =
+            "Subagent management (the 'driver' shelf): subagent_send — send a message to a live subagent " +
+            "(by session ID) and run one synchronous turn; subagent_status — inspect a subagent (running?, " +
+            "token usage, think-block state); subagent_read — read the last N messages of a subagent; " +
+            "subagent_continue — continue a subagent from where it stopped (ContinueLastAssistant); " +
+            "subagent_todo — read a subagent's TODO list. Subagents are persistent chats on disk, " +
+            "'free-floating' (no ownership): any chat can drive any subagent by session ID. " +
+            "spawn_subagent (always-on) is the entry point; this shelf auto-activates on spawn " +
+            "(setting SubagentShelfAutoActivate). Activate when you need to manage subagents you spawned.",
     };
 
     /// <summary>
@@ -81,8 +121,16 @@ public static class ToolGroupIndex
     public sealed record McpServerRow(
         string Name, string Status, string Transport, string Address, int ToolCount, string Description);
 
+    /// <summary>
+    /// QCP module info for the table (docs/QCP.md). Status: "active" (shelf on + connected),
+    /// "inactive" (shelf off), "disconnected" (no connection). StateLine — ambient-строка модуля.
+    /// </summary>
+    public sealed record QcpModuleRow(
+        string Name, string Status, string Version, int ToolCount, string StateLine, string Description);
+
     public static string Render(IReadOnlyCollection<ToolGroup> active, ToolRegistry registry,
-        IReadOnlyList<McpServerRow>? mcpServers = null)
+        IReadOnlyList<McpServerRow>? mcpServers = null,
+        IReadOnlyList<QcpModuleRow>? qcpModules = null)
     {
         var groups = Enum.GetValues<ToolGroup>().Where(g => g != ToolGroup.Core).OrderBy(g => g).ToList();
         if (groups.Count == 0)
@@ -117,6 +165,15 @@ public static class ToolGroupIndex
                     lines.Add($"| {name} | active | MCP server tools available (see MCP Servers table). " +
                               $"Management: {string.Join(", ", mgmtTools)}. Deactivate with deactivate_shelf when done. |");
                 }
+                else if (g == ToolGroup.Qcp)
+                {
+                    // QCP shelf: concise (module tools are in the QCP Modules table below)
+                    var mgmtTools = registry.DefinitionsByGroup(g)
+                        .Where(d => d.Name.StartsWith("qcp_"))
+                        .Select(d => d.Name).OrderBy(n => n).ToList();
+                    lines.Add($"| {name} | active | QCP module tools available (see QCP Modules table). " +
+                              $"Management: {string.Join(", ", mgmtTools)}. Deactivate with deactivate_shelf when done. |");
+                }
                 else
                 {
                     var tools = registry.DefinitionsByGroup(g).Select(d => d.Name).OrderBy(n => n).ToList();
@@ -144,6 +201,21 @@ public static class ToolGroupIndex
             foreach (var s in mcpServers)
             {
                 lines.Add($"| {s.Name} | {s.Status} | {s.Transport} | {s.Address} | {s.ToolCount} | {s.Description} |");
+            }
+        }
+
+        // QCP Modules table (docs/QCP.md): shown when QCP modules are configured.
+        if (qcpModules is { Count: > 0 })
+        {
+            lines.Add(string.Empty);
+            lines.Add("## QCP Modules");
+            lines.Add(string.Empty);
+            lines.Add("| name | status | version | tools | state | description |");
+            lines.Add("|---|---|---|---|---|---|");
+            foreach (var m in qcpModules)
+            {
+                lines.Add($"| {m.Name} | {m.Status} | {m.Version} | {m.ToolCount} | " +
+                          $"{(string.IsNullOrEmpty(m.StateLine) ? "—" : m.StateLine)} | {m.Description} |");
             }
         }
 

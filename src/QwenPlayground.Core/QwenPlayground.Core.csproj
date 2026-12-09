@@ -12,6 +12,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Shared QCP protocol constants (frame cap, kinds, mime tags, handshake timeouts):
+         the SAME file is compiled into the QCP modules (e.g. qcp/modules/remote) — single
+         source of truth for anything that crosses the wire boundary (bughunt iter-2 H1:
+         the module capped frames at 128 MB while the harness rejected >64 MB). -->
+    <Compile Include="..\..\qcp\shared\QcpProtocolLimits.cs" Link="Shared\QcpProtocolLimits.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Pigeon (docs/MESSANGER.md): общий клиент мессенджера — Core использует его в PigeonSession (клей). -->
     <ProjectReference Include="..\..\tools\pigeon\Pigeon.Client\Pigeon.Client.csproj" />
   </ItemGroup>

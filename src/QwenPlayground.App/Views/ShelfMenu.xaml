@@ -83,5 +83,38 @@
                 </StackPanel>
             </MenuItem.Header>
         </MenuItem>
+        <MenuItem IsCheckable="True" IsChecked="{Binding ConsoleShelf.IsOn, Mode=OneWay}"
+                  Command="{Binding ToggleShelfCommand}" CommandParameter="Console"
+                  ToolTip="{Binding ConsoleShelf.Description}">
+            <MenuItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Console" />
+                    <TextBlock Text="{Binding ConsoleShelf.StatusText}" Margin="8,0,0,0" FontSize="11"
+                               Foreground="{Binding ConsoleShelf.StatusBrush}" />
+                </StackPanel>
+            </MenuItem.Header>
+        </MenuItem>
+        <MenuItem IsCheckable="True" IsChecked="{Binding SubagentsShelf.IsOn, Mode=OneWay}"
+                  Command="{Binding ToggleShelfCommand}" CommandParameter="Subagents"
+                  ToolTip="{Binding SubagentsShelf.Description}">
+            <MenuItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Subagents" />
+                    <TextBlock Text="{Binding SubagentsShelf.StatusText}" Margin="8,0,0,0" FontSize="11"
+                               Foreground="{Binding SubagentsShelf.StatusBrush}" />
+                </StackPanel>
+            </MenuItem.Header>
+        </MenuItem>
+        <MenuItem IsCheckable="True" IsChecked="{Binding QcpShelf.IsOn, Mode=OneWay}"
+                  Command="{Binding ToggleShelfCommand}" CommandParameter="Qcp"
+                  ToolTip="{Binding QcpShelf.Description}">
+            <MenuItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="QCP" />
+                    <TextBlock Text="{Binding QcpShelf.StatusText}" Margin="8,0,0,0" FontSize="11"
+                               Foreground="{Binding QcpShelf.StatusBrush}" />
+                </StackPanel>
+            </MenuItem.Header>
+        </MenuItem>
     </StackPanel>
 </UserControl>

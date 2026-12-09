@@ -57,6 +57,8 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="endpoint"
                                ToolTip="Адрес основного LLM-эндпоинта (OpenAI-совместимый). Сюда идут запросы чата и агентного цикла." />
@@ -115,6 +117,23 @@
                                ToolTip="Адрес pigeon-сервера (мессенджер для Qwen'ов, docs/MESSANGER.md). Пусто — pigeon не используется. При старте: если задан и у текущей сессии есть pigeon.json — авто-подключение. Подключить сессию вручную: тул pigeon_connect &lt;адрес&gt; [канал] (полка pigeon)." />
                     <TextBox Grid.Row="11" Grid.Column="1" Style="{StaticResource TextField}"
                              Text="{Binding PigeonEndpoint, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock Grid.Row="12" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="формат чата"
+                               ToolTip="Разметка чата для рендера промпта и разбора ответа: qwen38 — текущий формат (обратная совместимость); qwen4 — новый формат Qwen4. Влияет на весь ход: рендер, парсинг, продолжение. Переключение ручное." />
+                    <ComboBox Grid.Row="12" Grid.Column="1" Width="320" HorizontalAlignment="Left" Margin="0,3"
+                              VerticalAlignment="Center"
+                              SelectedValuePath="Tag"
+                              SelectedValue="{Binding ChatFormat, UpdateSourceTrigger=PropertyChanged}">
+                        <ComboBoxItem Tag="qwen38" Content="qwen38 (текущий)" />
+                        <ComboBoxItem Tag="qwen4" Content="qwen4 (новый)" />
+                    </ComboBox>
+                    <TextBlock Grid.Row="13" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="state: начало"
+                               ToolTip="Маркер начала state-блока (префилл статуса в think). Канонический дефолт: &lt;state&gt;. Можно переименовать, если модель плохо реагирует на конкретный токен/строку." />
+                    <TextBox Grid.Row="13" Grid.Column="1" Style="{StaticResource TextField}"
+                             Text="{Binding StateBlockStart, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock Grid.Row="14" Grid.Column="0" Style="{StaticResource FieldLabel}" Text="state: конец"
+                               ToolTip="Маркер конца state-блока. Канонический дефолт: &lt;/state&gt;. Можно переименовать, если модель триггерится на конкретный закрывающий тег (например Qwen4-35B-A3B)." />
+                    <TextBox Grid.Row="14" Grid.Column="1" Style="{StaticResource TextField}"
+                             Text="{Binding StateBlockEnd, UpdateSourceTrigger=PropertyChanged}" />
                 </Grid>
             </Expander>
 
@@ -309,6 +328,11 @@
             <!-- ── MCP-серверы ──────────────────────────────────────────────────── -->
             <Expander Header="MCP-серверы (внешние инструменты)" IsExpanded="True" Margin="0,4,0,0">
                 <views:McpSettingsView Margin="0,4,0,2" />
+            </Expander>
+
+            <!-- ── QCP-модули ───────────────────────────────────────────────────── -->
+            <Expander Header="QCP-модули (наши процессы)" IsExpanded="True" Margin="0,4,0,0">
+                <views:QcpSettingsView Margin="0,4,0,2" />
             </Expander>
 
             <!-- ── Профили чатов: ЕДИНСТВЕННОЕ место редактирования пресетов ─────── -->

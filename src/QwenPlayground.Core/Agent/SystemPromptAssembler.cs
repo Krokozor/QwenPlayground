@@ -1,6 +1,7 @@
 using QwenPlayground.Core.Chat;
 using QwenPlayground.Core.Memory;
 using QwenPlayground.Core.Mcp;
+using QwenPlayground.Core.Qcp;
 using QwenPlayground.Core.Runtime;
 using QwenPlayground.Core.SelfBuild;
 using QwenPlayground.Core.Settings;
@@ -145,10 +146,11 @@ public sealed class SystemPromptAssembler
         // Вставляется ПЕРЕД слоями: системный промпт течёт в чат как
         // «кто я → какие инструменты → старая история → чуть новейшая → последняя → чат».
         var mcpRows = BuildMcpServerRows();
+        var qcpRows = BuildQcpModuleRows();
         // Строка полки csharp — статичная (описание системы): живой трек выводится
         // в <state>-блок, а не в промпт (решение 2026-11-05: тулы не должны
         // инвалидировать KV-кеш через системный промпт).
-        var index = ToolGroupIndex.Render(EffectiveShelves(), _toolRegistry, mcpRows);
+        var index = ToolGroupIndex.Render(EffectiveShelves(), _toolRegistry, mcpRows, qcpRows);
         var beforeLayers = Combine(Combine(core, note), index.Length > 0 ? index : null);
         var final = Combine(beforeLayers, layersBlock.Length > 0 ? layersBlock : null);
         // Трекер кешированного промпта: изменился → KV-кеш пересоберётся (диагностика).
@@ -300,6 +302,39 @@ public sealed class SystemPromptAssembler
                 s.Transport,
                 address,
                 client?.Tools.Count ?? 0,
+                string.IsNullOrEmpty(s.Description) ? "—" : s.Description);
+        }).ToList();
+    }
+
+    /// <summary>Строки для таблицы QCP Modules в системном промпте (docs/QCP.md).</summary>
+    private IReadOnlyList<ToolGroupIndex.QcpModuleRow> BuildQcpModuleRows()
+    {
+        var settings = AppSettings.Get();
+        if (settings.QcpModules.Count == 0)
+        {
+            return Array.Empty<ToolGroupIndex.QcpModuleRow>();
+        }
+
+        var manager = QcpService.Instance;
+        var clients = manager?.Clients ?? new Dictionary<string, QcpClient>();
+        var qcpShelfActive = EffectiveShelves().Contains(ToolGroup.Qcp);
+
+        return settings.QcpModules.Select(s =>
+        {
+            clients.TryGetValue(s.Name, out var client);
+            var connected = client?.IsConnected ?? false;
+
+            string status;
+            if (!connected) status = "disconnected";
+            else if (qcpShelfActive) status = "active";
+            else status = "inactive";
+
+            return new ToolGroupIndex.QcpModuleRow(
+                s.Name,
+                status,
+                client?.Capabilities?.Version ?? "—",
+                client?.Capabilities?.Tools.Count ?? 0,
+                client?.StateLine ?? "",
                 string.IsNullOrEmpty(s.Description) ? "—" : s.Description);
         }).ToList();
     }

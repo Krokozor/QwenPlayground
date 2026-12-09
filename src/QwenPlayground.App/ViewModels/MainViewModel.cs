@@ -40,6 +40,9 @@ public partial class MainViewModel : ObservableObject, IChatHost {
     /// <summary>Вкладка «Диагностика»: состояние FSM, бюджет контекста, сборки, память.</summary>
     public DiagnosticsViewModel Diagnostics { get; }
 
+    /// <summary>Панель «Процессы»: фоновые процессы текущей сессии (detached shell + PTY), просмотр вывода и ручной kill.</summary>
+    public ProcessesViewModel Processes { get; }
+
     /// <summary>Вкладка «Память»: витрина-валидатор классификации и реколла.</summary>
     public MemoryViewModel Memory { get; } = new();
     /// <summary>
@@ -230,7 +233,7 @@ public partial class MainViewModel : ObservableObject, IChatHost {
             () => Chat!.SaveCurrent(),
             prompt => Chat!.RunHeartbeatTurnAsync(prompt),
             FlushMemoryVectorsAsync,
-            () => Chat!.Shelves.Refresh(), // меню должно показать снятые полки
+            () => { Chat!.Shelves.Refresh(); Chat!.QcpMenu.Refresh(); }, // меню должно показать снятые полки и смену статуса QCP-модулей
             () => System.Windows.Application.Current?.Shutdown(),
             () => Chat!.GetQueuedMessage()),
             typeof(AgentTool).Assembly, // Core: базовые инструменты
@@ -274,6 +277,11 @@ public partial class MainViewModel : ObservableObject, IChatHost {
         // KV-якорь вокруг хода — в Core (SubagentSpawner). Вызовы — на UI-потоке
         // (инвариант: агентный код исполняется на потоке UI).
         _main.Subagents.Runner = RunSubagentAsync;
+        // Слой 2 (2026-11-27): subagent_send — исполняется в UI (находит чат по sessionId,
+        // ход), БЕЗ KV-якоря (пересчёт main — шум).
+        _main.Subagents.Sender = SendToSubagentAsync;
+        // Слой 3 (2026-11-27): subagent_continue — continue-ход (ContinueLastAssistant).
+        _main.Subagents.Continuer = ContinueSubagentAsync;
         // Кнопка «Субагент» в тулбаре: видимость/тултип из состояния спавнера.
         _main.Subagents.CurrentChanged += OnSubagentChanged;
         OnSubagentChanged();
@@ -367,6 +375,9 @@ public partial class MainViewModel : ObservableObject, IChatHost {
         () => _main.Sessions.CurrentSlotId,
         _main.Memory);
 
+        // Вкладка «Процессы»: фоновые процессы текущей сессии (detached shell + PTY).
+        Processes = new ProcessesViewModel(() => _main.Sessions.DirectoryFor(_main.Sessions.CurrentId));
+
         // Вкладка «Суммаризация»: ре-прогоны и редактирование резюме/слоёв/промптов.
         Summarization = new SummarizationViewModel(RunSummarizationCallAsync, _main);
 
@@ -404,6 +415,37 @@ public partial class MainViewModel : ObservableObject, IChatHost {
             {
                 // Гонка с закрытием (диспетчер остановлен) — регистрировать некуда.
                 StartupTrace.Log($"MCP: initial registration skipped: {ex.Message}");
+            }
+        }, TaskScheduler.Default);
+
+        // QCP (docs/QCP.md): хук перерегистрации тулов (qcp_reload / авто-рестарт) — как MCP.
+        QwenPlayground.Core.Qcp.QcpService.ReRegisterTools = () =>
+        {
+            var app = System.Windows.Application.Current;
+            if (app?.Dispatcher is { } dispatcher)
+            {
+                dispatcher.Invoke(RegisterQcpTools);
+            }
+            else
+            {
+                RegisterQcpTools();
+            }
+        };
+        // Начальная регистрация QCP-тулов: ждём завершения QCP-init (любой исход).
+        _ = QwenPlayground.Core.Qcp.QcpService.Ready.ContinueWith(_ =>
+        {
+            try
+            {
+                var app = System.Windows.Application.Current;
+                if (app is null) return;
+                StartupTrace.Log("QCP: RegisterQcpTools begin (UI thread)");
+                var sw = Stopwatch.StartNew();
+                app.Dispatcher.Invoke(RegisterQcpTools);
+                StartupTrace.Log($"QCP: RegisterQcpTools done ({sw.ElapsedMilliseconds}ms)");
+            }
+            catch (Exception ex)
+            {
+                StartupTrace.Log($"QCP: initial registration skipped: {ex.Message}");
             }
         }, TaskScheduler.Default);
 
@@ -673,6 +715,19 @@ public partial class MainViewModel : ObservableObject, IChatHost {
             System.Diagnostics.Debug.WriteLine($"[MCP] WARNING: {w}");
     }
 
+    /// <summary>
+    /// Зарегистрировать QCP-тулы в реестре (docs/QCP.md; вызывается после QCP init и при qcp_reload).
+    /// </summary>
+    internal void RegisterQcpTools()
+    {
+        var manager = QwenPlayground.Core.Qcp.QcpService.Instance;
+        if (manager is null) return;
+        var (registered, warnings) = QwenPlayground.Core.Qcp.QcpToolRegistrar.RegisterAll(_main.Tools, manager);
+        System.Diagnostics.Debug.WriteLine($"[QCP] Registered {registered} tools.");
+        foreach (var w in warnings)
+            System.Diagnostics.Debug.WriteLine($"[QCP] WARNING: {w}");
+    }
+
 
     /// <summary>
     /// Эффективный размер окна: реальный n_ctx сервера (если известен), иначе настроенный
@@ -690,7 +745,7 @@ public partial class MainViewModel : ObservableObject, IChatHost {
     /// popout. Задача — первое сообщение, синхронный ход, отчёт — последнее assistant-
     /// сообщение. Слот субагента чистится в конце хода (как раньше — при закрытии окна).
     /// </summary>
-    private async Task<string> RunSubagentAsync(QwenPlayground.Core.Subagents.SubagentSpec spec, CancellationToken cancellationToken) {
+    private async Task<QwenPlayground.Core.Subagents.SubagentRunResult> RunSubagentAsync(QwenPlayground.Core.Subagents.SubagentSpec spec, CancellationToken cancellationToken) {
         var (chat, sessionId) = Views.ChatWindow.CreatePinnedChat(
             _main, () => System.Windows.Application.Current?.Shutdown(),
             slotId: QwenPlayground.Core.Inference.SlotAllocation.Subagent,
@@ -727,6 +782,156 @@ public partial class MainViewModel : ObservableObject, IChatHost {
             _main.Subagents.ClearCurrent(sessionId);
         }
         var last = chat.Log.LastOrDefault(m => m.Role == ChatRole.Assistant);
-        return last?.Content ?? "(субагент завершился без финального сообщения)";
+        return new QwenPlayground.Core.Subagents.SubagentRunResult(BuildSubagentReport(last), sessionId);
+    }
+
+    /// <summary>
+    /// Честный отчёт субагента (слой 1, план 2026-11-27): если финальный Content пустой,
+    /// не «(без финального сообщения)», а диагностика — уткнулся ли в лимит генерации
+    /// (CompletionTokens ≈ MaxTokens), незакрыт ли think (умер посреди мысли), оборван ли
+    /// стрим — и хвост reasoning, чтобы main видел, где именно субагент остановился.
+    /// </summary>
+    private static string BuildSubagentReport(ChatMessage? last)
+    {
+        if (last is null)
+        {
+            return "(субагент не дал ни одного assistant-сообщения)";
+        }
+        if (!string.IsNullOrWhiteSpace(last.Content))
+        {
+            return last.Content;
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine("⚠️ Субагент не дал финального ответа. Диагностика:");
+        var gen = last.Generation;
+        if (gen is not null)
+        {
+            if (gen.CompletionTokens is { } ct && gen.MaxTokens is { } mt && ct >= mt)
+            {
+                sb.AppendLine($"- Уткнулся в лимит генерации: CompletionTokens={ct} / MaxTokens={mt}.");
+            }
+            if (gen.StreamAborted)
+            {
+                sb.AppendLine("- Стрим оборван сервером (крах/таймаут/перезапуск llama.cpp) — ответ, вероятно, неполный.");
+            }
+        }
+        if (!last.ThinkingClosed)
+        {
+            sb.AppendLine("- Think-блок незакрыт — субагент «умер посреди мысли».");
+            var reasoning = last.Reasoning ?? string.Empty;
+            if (reasoning.Length > 0)
+            {
+                const int tailMax = 1000;
+                var tail = reasoning.Length > tailMax ? reasoning[^tailMax..] : reasoning;
+                sb.AppendLine("Хвост его рассуждений:");
+                sb.AppendLine(tail);
+            }
+        }
+        sb.AppendLine("Подсказка: можно направить субагента продолжить с того места, где он остановился.");
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Исполнитель subagent_send (слой 2, 2026-11-27): находит живого субагента по
+    /// sessionId, шлёт сообщение, синхронный ход, отчёт (честный, как у spawn). БЕЗ
+    /// KV-якоря — пересчёт main после хода — шум для длинных задач (решение владельца).
+    /// Гвард «один идущий за раз» (слот 3): если какой-то субагент уже идёт — отказ.
+    /// </summary>
+    private async Task<string> SendToSubagentAsync(string sessionId, string message, CancellationToken cancellationToken)
+    {
+        sessionId = sessionId.Trim();
+        message = message.Trim();
+        if (sessionId.Length == 0)
+        {
+            return "subagent_send: sessionId is empty — specify which subagent to send the message to.";
+        }
+        if (message.Length == 0)
+        {
+            return "subagent_send: message is empty — what should the subagent do?";
+        }
+
+        // Гвард «один идущий за раз» (слот 3 единственный): если какой-то субагент уже
+        // идёт — новый ход на том же слоте = конфликт. Отказываем явно.
+        if (_main.Subagents.Current is { } existing)
+        {
+            return $"subagent_send: a subagent is already running ({existing.Title}). " +
+                   "Wait for it to finish before sending another message.";
+        }
+
+        if (!Views.SubagentChatRegistry.TryGet(sessionId, out var chat))
+        {
+            return $"subagent_send: subagent {sessionId} not found (chat not alive in this process). " +
+                   "It may have been created in a previous run — check subagents.md or the sessions folder.";
+        }
+
+        _main.Subagents.SetCurrent(sessionId, string.Empty, isRunning: true);
+        chat.InputText = message;
+        try
+        {
+            await chat.SendCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            chat.SaveCurrent();
+            try
+            {
+                await _main.KvCache.EraseSlotAsync(QwenPlayground.Core.Inference.SlotAllocation.Subagent);
+            }
+            catch (Exception exception)
+            {
+                QwenPlayground.Core.Crash.AppEventLog.Log($"Subagent: erase слота 3 не удался: {exception.Message}");
+            }
+            _main.Subagents.ClearCurrent(sessionId);
+        }
+        var last = chat.Log.LastOrDefault(m => m.Role == ChatRole.Assistant);
+        return BuildSubagentReport(last);
+    }
+
+    /// <summary>
+    /// Исполнитель subagent_continue (слой 3, 2026-11-27): находит живого субагента по
+    /// sessionId, проводит continue-ход (ContinueLastAssistant — «дальше, где остановился»),
+    /// возвращает честный отчёт. Для случая, когда последний ход оборвался/пустой.
+    /// Гвард «один идущий за раз» (слот 3). БЕЗ KV-якоря.
+    /// </summary>
+    private async Task<string> ContinueSubagentAsync(string sessionId, CancellationToken cancellationToken)
+    {
+        sessionId = sessionId.Trim();
+        if (sessionId.Length == 0)
+        {
+            return "subagent_continue: sessionId is empty — specify which subagent to continue.";
+        }
+
+        if (_main.Subagents.Current is { } existing)
+        {
+            return $"subagent_continue: a subagent is already running ({existing.Title}). " +
+                   "Wait for it to finish before continuing another.";
+        }
+
+        if (!Views.SubagentChatRegistry.TryGet(sessionId, out var chat))
+        {
+            return $"subagent_continue: subagent {sessionId} not found (chat not alive in this process).";
+        }
+
+        _main.Subagents.SetCurrent(sessionId, string.Empty, isRunning: true);
+        try
+        {
+            await chat.ContinueTurnAsync();
+        }
+        finally
+        {
+            chat.SaveCurrent();
+            try
+            {
+                await _main.KvCache.EraseSlotAsync(QwenPlayground.Core.Inference.SlotAllocation.Subagent);
+            }
+            catch (Exception exception)
+            {
+                QwenPlayground.Core.Crash.AppEventLog.Log($"Subagent: erase слота 3 не удался: {exception.Message}");
+            }
+            _main.Subagents.ClearCurrent(sessionId);
+        }
+        var last = chat.Log.LastOrDefault(m => m.Role == ChatRole.Assistant);
+        return BuildSubagentReport(last);
     }
 }

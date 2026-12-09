@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using QwenPlayground.Core.Mail;
 using QwenPlayground.Core.Mcp;
+using QwenPlayground.Core.Qcp;
 using QwenPlayground.Core.SelfBuild;
 using QwenPlayground.Core.Templates;
 
@@ -61,6 +62,21 @@ public sealed class AppSettings
     /// <summary>Усилие размышления (эталонные строки из assets/chat_template.jinja): XHigh / Medium / Low.</summary>
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public ReasoningEffort ReasoningEffort { get; set; } = ReasoningEffort.XHigh;
+    /// <summary>
+    /// Формат чата — управляет рендером/парсингом разметки (см. <see cref="Templates.ChatFormat"/>):
+    /// "qwen38" (дефолт, обратная совместимость) / "qwen4". Переключение ручное: значение маппится
+    /// через ChatFormat.FromName (неизвестное → qwen38). Эталон разметки — assets/chat_template_qwen38.jinja
+    /// / assets/chat_template_qwen40.jinja.
+    /// </summary>
+    public string ChatFormat { get; set; } = "qwen38";
+    /// <summary>
+    /// Маркеры state-блока (префилл статуса в think). Канонический дефолт — &lt;state&gt;/&lt;/state&gt;.
+    /// Можно переименовать для моделей, которые плохо реагируют на конкретную строку/токен
+    /// (например Qwen4-35B-A3B сильнее триггерится на &lt;/state&gt;). Рендер, парсинг и шаблон
+    /// используют эти значения; при смене старые сообщения с каноническими тегами всё равно читаются.
+    /// </summary>
+    public string StateBlockStart { get; set; } = "<state>";
+    public string StateBlockEnd { get; set; } = "</state>";
     /// <summary>Автономные пробуждения main-агента: расписание + wake-сигналы из wake/.</summary>
     public bool HeartbeatEnabled { get; set; } = true;
     public int HeartbeatIntervalMinutes { get; set; } = 30;
@@ -147,6 +163,14 @@ public sealed class AppSettings
     public bool KvCacheEnabled { get; set; } = true;
 
     /// <summary>
+    /// Авто-активация полки Subagents при спавне субагента (2026-11-27): spawn_subagent
+    /// сам открывает полку погонщика (subagent_send/status/read/continue/todo), чтобы
+    /// инструменты управления были в промпте сразу. Выкл — полку активируешь явным
+    /// activate_shelf. Дефолт true (решил делегировать — набор сам появился).
+    /// </summary>
+    public bool SubagentShelfAutoActivate { get; set; } = true;
+
+    /// <summary>
     /// Хранить ли полный рендеренный промпт каждого хода в истории (Generation.Prompt в chat.json).
     /// По умолчанию ВЫКЛ: промпт — копия растущего чата на каждое сообщение, раздувает файл
     /// до десятков МБ. Вкл — кнопка «промпт» у assistant-сообщений показывает точный промпт +
@@ -192,7 +216,7 @@ public sealed class AppSettings
     /// <summary>Пауза между live-реколлами, секунд.</summary>
     public int MemoryLiveRecallIntervalSec { get; set; } = 10;
     /// <summary>
-    /// Напоминать ли агенту про дедуп памяти (mem_nag в state-блоке). Дефолт false —
+    /// Напоминать ли агенту про дедуп памяти (доставляется `note=memory:...` в state-блоке, не `mem_nag=`). Дефолт false —
     /// владелец работает с дубликатами сам; вкл, если хочется, чтобы модель периодически
     /// чистила память сама. Интервал — <see cref="MemoryNagIntervalRenders"/>.
     /// </summary>
@@ -277,6 +301,16 @@ public sealed class AppSettings
     /// Каждый сервер expose'ит свои тулы, которые становятся доступны агенту.
     /// </summary>
     public List<McpServerConfig> McpServers { get; set; } = new();
+
+    // ── QCP (Qwen Context Protocol) ────────────────────────────────────────────────
+
+    /// <summary>
+    /// QCP-модули — НАШИ внешние процессы (docs/QCP.md): length-prefixed кадры,
+    /// capabilities, 0..N бинарных фреймов, events (wake), ambient state. В отличие от
+    /// MCP (сторонние серверы) — специализированный внутренний протокол. Каждый модуль
+    /// expose'ит свои тулы (namespaced {module}_{tool}) и может будить агента событиями.
+    /// </summary>
+    public List<QcpServerConfig> QcpModules { get; set; } = new();
 
     // ── Почта (IMAP/SMTP) ────────────────────────────────────────────────────────────
 

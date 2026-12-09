@@ -64,6 +64,13 @@ public partial class App : Application
             StartupTrace.Log("App.OnStartup: MCP init finished");
             System.Diagnostics.Debug.WriteLine("[MCP] Init complete, tools ready for registration.");
         });
+        // Connect to QCP modules (docs/QCP.md, non-blocking): our external processes.
+        StartupTrace.Log("App.OnStartup: QCP init launched (fire-and-forget)");
+        _ = QwenPlayground.Core.Qcp.QcpService.InitializeAsync().ContinueWith(_ =>
+        {
+            StartupTrace.Log("App.OnStartup: QCP init finished");
+            System.Diagnostics.Debug.WriteLine("[QCP] Init complete, tools ready for registration.");
+        });
         StartupTrace.Log("App.OnStartup: done");
     }
 
@@ -77,6 +84,8 @@ public partial class App : Application
         // завершению процесса: процесс уходит в любом случае, дочерние процессы
         // заберёт ОС.
         try { McpService.ShutdownAsync().GetAwaiter().GetResult(); } catch { }
+        // QCP: disconnect all modules (как MCP — best-effort на выходе).
+        try { QwenPlayground.Core.Qcp.QcpService.ShutdownAsync().GetAwaiter().GetResult(); } catch { }
         base.OnExit(e);
     }
 }

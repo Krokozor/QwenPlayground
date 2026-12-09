@@ -274,6 +274,12 @@ public sealed class Main
             Sessions.DirectoryFor(sessionId),
             () => rt.ChatState.IsBusy,
             reason => rt.Heartbeat!.Wake(reason));
+        // Detach (решение владельца, 2026-11-19: процесс принадлежит чату, который его
+        // запустил): события выхода будят heartbeat ЭТОГО окна (паттерн pigeon).
+        QwenPlayground.Core.Detach.DetachManager.Register(
+            Sessions.DirectoryFor(sessionId),
+            () => rt.ChatState.IsBusy,
+            reason => rt.Heartbeat!.Wake(reason));
         return rt;
     }
 
@@ -287,6 +293,9 @@ public sealed class Main
     /// <summary>Каталог сессии, зарегистрированный в pigeon для main-окна (Unregister при переключении).</summary>
     private string? _pigeonRegisteredDir;
 
+    /// <summary>Каталог сессии, зарегистрированный в detach для main-окна (Unregister при переключении).</summary>
+    private string? _detachRegisteredDir;
+
     private void RegisterSession(ChatRuntime rt)
     {
         var dir = Sessions.DirectoryFor(rt.SessionId());
@@ -299,10 +308,60 @@ public sealed class Main
         _pigeonRegisteredDir = dir;
         // Внешний wake: сразу, без ожидания тика, независимо от HeartbeatEnabled.
         PigeonSession.Register(dir, () => rt.ChatState.IsBusy, reason => rt.Heartbeat!.Wake(reason));
+        // Detach: main-окно перерегистрируется при переключении сессии (как pigeon) —
+        // события уехавшей сессии ждут без окна, а не будят main от имени чужой сессии.
+        if (_detachRegisteredDir is { } oldDetach && !string.Equals(oldDetach, dir, StringComparison.OrdinalIgnoreCase))
+        {
+            QwenPlayground.Core.Detach.DetachManager.Unregister(oldDetach);
+        }
+        _detachRegisteredDir = dir;
+        QwenPlayground.Core.Detach.DetachManager.Register(dir, () => rt.ChatState.IsBusy, reason => rt.Heartbeat!.Wake(reason));
         // Почта: main-окно — единственный wake-приёмник (почта процессный ресурс, не per-session).
         QwenPlayground.Core.Mail.MailMonitor.RegisterMain(
             () => rt.ChatState.IsBusy,
             reason => rt.Heartbeat!.Wake(reason));
+        // QCP (docs/QCP.md): main-окно — wake-приёмник событий модулей (MVP; per-chat по
+        // chat GUID — future). Как почта: процессный ресурс, не per-session.
+        QwenPlayground.Core.Qcp.QcpService.RegisterMain(
+            () => rt.ChatState.IsBusy,
+            reason => rt.Heartbeat!.Wake(reason),
+            () => Sessions.DirectoryFor(rt.SessionId()));
+        // QCP reverse query (docs/QCP.md §12): модуль спрашивает состояние harness'а
+        // (chat.status/focused/list) — информационная связанность, read-only.
+        QwenPlayground.Core.Qcp.QcpService.RegisterQueryHandler(
+            (name, payload) => HandleQcpQueryAsync(name, rt));
+    }
+
+    /// <summary>
+    /// Reverse query (docs/QCP.md §12): модуль → harness. Отвечает read-only состоянием
+    /// main-чата: chat.status (busy), chat.focused (sessionId), chat.list. Неизвестный
+    /// name — error (модуль не виснет).
+    /// </summary>
+    private static Task<System.Text.Json.Nodes.JsonNode?> HandleQcpQueryAsync(
+        string name, ChatRuntime rt)
+    {
+        var busy = rt.ChatState.IsBusy;
+        var sessionId = rt.SessionId();
+        System.Text.Json.Nodes.JsonNode? result;
+        switch (name)
+        {
+            case "chat.status":
+                result = new System.Text.Json.Nodes.JsonObject { ["busy"] = busy };
+                break;
+            case "chat.focused":
+                result = new System.Text.Json.Nodes.JsonObject { ["sessionId"] = sessionId, ["busy"] = busy };
+                break;
+            case "chat.list":
+                result = new System.Text.Json.Nodes.JsonArray
+                {
+                    new System.Text.Json.Nodes.JsonObject { ["sessionId"] = sessionId, ["busy"] = busy, ["role"] = "main" }
+                };
+                break;
+            default:
+                result = new System.Text.Json.Nodes.JsonObject { ["error"] = $"unknown query '{name}'" };
+                break;
+        }
+        return Task.FromResult<System.Text.Json.Nodes.JsonNode?>(result);
     }
 
     /// <summary>
@@ -383,7 +442,7 @@ public sealed class Main
             ServerProps,
             () => rt.Log,
             () => rt.MemorySurfacer.GetSurfacedForStateBlock(),
-            [rt.MemorySurfacer, new PigeonStateAnnouncer(w.SessionDirectory), new QwenPlayground.Core.Mail.MailStateAnnouncer(), new BoardAnnouncer()],
+            [rt.MemorySurfacer, new PigeonStateAnnouncer(w.SessionDirectory), new QwenPlayground.Core.Detach.DetachStateAnnouncer(w.SessionDirectory), new QwenPlayground.Core.Mail.MailStateAnnouncer(), new QwenPlayground.Core.Qcp.QcpStateAnnouncer(), new BoardAnnouncer()],
             () => PairsStore.Pending,
             () => rt.Todo.Peek(),
             () => rt.CSharpState?.Peek());
@@ -401,7 +460,9 @@ public sealed class Main
             {
                 var profile = ChatProfiles.Get().ResolvePrompt(w.PromptKey());
                 return rt.PromptAssembler.ToolsFor(profile.AllowedTools, profile.DeniedTools);
-            });
+            },
+            // Мелкая починка (пункт A): для подсчёта токенов — непотребляющий state-рендер.
+            stateBlockPure: messages => rt.StateBlocks.Build(consume: false));
         rt.Maintenance = new ContextMaintenance(
             rt.Log,
             rt.ChatState,
