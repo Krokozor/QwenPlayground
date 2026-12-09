@@ -27,6 +27,9 @@ public sealed partial class ShelfUiViewModel : ObservableObject {
         new(ToolGroup.Intuition, "Интуиция: логит-пробы собственной модели (choice/rating/vibe) — быстрый gut check без полного хода"),
         new(ToolGroup.Pigeon, "Pigeon — мессенджер для Qwen'ов: канал, сообщения, @-упоминания, статус (pigeon_connect <адрес> [канал])"),
         new(ToolGroup.Mail, "Почта IMAP/SMTP: проверка и чтение входящих, отправка, ответы, перемещение и скачивание вложений"),
+        new(ToolGroup.Console, "Консоль (ConPTY): pty_start/pty_send/pty_read — интеракция с консольными процессами (REPL, «нажмите клавишу»)"),
+        new(ToolGroup.Subagents, "Субагенты (пгонщик): subagent_send/status/read/continue/todo — управление субагентами по sessionId"),
+        new(ToolGroup.Qcp, "QCP-модули (наши процессы): qcp_status/qcp_reload + тулы подключённых модулей (sandbox3d, qcpdemo)"),
     };
 
     public ShelfUiState BrowserShelf => _shelfUi[0];
@@ -36,6 +39,9 @@ public sealed partial class ShelfUiViewModel : ObservableObject {
     public ShelfUiState IntuitionShelf => _shelfUi[4];
     public ShelfUiState PigeonShelf => _shelfUi[5];
     public ShelfUiState MailShelf => _shelfUi[6];
+    public ShelfUiState ConsoleShelf => _shelfUi[7];
+    public ShelfUiState SubagentsShelf => _shelfUi[8];
+    public ShelfUiState QcpShelf => _shelfUi[9];
 
     private int _shelfCount;
     /// <summary>Сколько полок реально в промпте (on + pending) — счётчик на кнопке «🗄 N».</summary>

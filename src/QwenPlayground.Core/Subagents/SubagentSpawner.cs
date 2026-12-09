@@ -10,6 +10,13 @@ namespace QwenPlayground.Core.Subagents;
 public sealed record SubagentSpec(string Task, string? Title);
 
 /// <summary>
+/// Результат хода субагента (исполнитель → оркестратор). Report — отчёт (финальное
+/// сообщение). SessionId — ID сессии субагента (слой 2, 2026-11-27): main-агенту нужен
+/// ID, чтобы вести субагента дальше (subagent_send/status по sessionId).
+/// </summary>
+public sealed record SubagentRunResult(string Report, string SessionId);
+
+/// <summary>
 /// Состояние текущего субагента для UI (кнопка в тулбаре, кнопка в tool call):
 /// один субагент на всё приложение (синхронная модель). null в Spawner.Current —
 /// субагента нет (окно закрыто или спавна не было в этой сессии приложения).
@@ -26,6 +33,8 @@ public sealed class SubagentOutcome
     public bool KvAnchored { get; init; }
     /// <summary>Сообщение о деградации (нет места под якорь, save упал) — тул доносит до модели.</summary>
     public string? KvNote { get; init; }
+    /// <summary>ID сессии субагента (слой 2, 2026-11-27): для subagent_send/status. Пусто — спавн не удался.</summary>
+    public string SessionId { get; init; } = string.Empty;
 }
 
 /// <summary>
@@ -64,10 +73,27 @@ public sealed class SubagentSpawner
 
     /// <summary>
     /// Исполнитель спавна: создаёт окно субагента (pinned-рантайм, профиль «subagent»,
-    /// слот SlotAllocation.Subagent), проводит синхронный ход, возвращает отчёт.
+    /// слот SlotAllocation.Subagent), проводит синхронный ход, возвращает отчёт + sessionId
+    /// (слой 2, 2026-11-27: main-агенту нужен ID, чтобы вести субагента дальше).
     /// Регистрирует UI (App); null — субагенты недоступны (Harness/тесты).
     /// </summary>
-    public Func<SubagentSpec, CancellationToken, Task<string>>? Runner { get; set; }
+    public Func<SubagentSpec, CancellationToken, Task<SubagentRunResult>>? Runner { get; set; }
+
+    /// <summary>
+    /// Исполнитель subagent_send (слой 2, план 2026-11-27): находит живого субагента по
+    /// sessionId, шлёт сообщение, проводит синхронный ход, возвращает отчёт. БЕЗ KV-якоря
+    /// (пересчёт main — шум для длинных задач, решение владельца). Регистрирует UI (App);
+    /// null — недоступно (Harness/тесты).
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<string>>? Sender { get; set; }
+
+    /// <summary>
+    /// Исполнитель subagent_continue (слой 3, план 2026-11-27): находит живого субагента
+    /// по sessionId, проводит continue-ход (ContinueLastAssistant — «дальше, где
+    /// остановился»), возвращает отчёт. Для случая, когда последний ход оборвался/пустой.
+    /// БЕЗ KV-якоря. Регистрирует UI (App); null — недоступно.
+    /// </summary>
+    public Func<string, CancellationToken, Task<string>>? Continuer { get; set; }
 
     // ── Состояние для UI (кнопка «Субагент»): обновляется App-исполнителем ──────────
 
@@ -170,9 +196,14 @@ public sealed class SubagentSpawner
         {
             // Глубина спавна (P5): весь ход субагента — на глубине 1; его инструменты
             // (spawn_subagent) видят это через AsyncLocal и отказывают в рекурсии.
-            var report = await SpawnDepth.RunAsSubagentAsync(
+            var result = await SpawnDepth.RunAsSubagentAsync(
                 () => Runner(new SubagentSpec(task, title), cancellationToken));
-            return new SubagentOutcome { Report = report, KvAnchored = anchored, KvNote = kvNote };
+            return new SubagentOutcome {
+                Report = result.Report,
+                SessionId = result.SessionId,
+                KvAnchored = anchored,
+                KvNote = kvNote
+            };
         }
         finally
         {

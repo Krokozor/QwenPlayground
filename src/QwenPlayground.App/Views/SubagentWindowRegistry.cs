@@ -28,18 +28,35 @@ public static class SubagentWindowRegistry
 }
 
 /// <summary>
-/// ChatViewModel текущего субагента (встроенный чат в пузыре tool call): VM создаётся
-/// в RunSubagentAsync и живёт, пока субагент жив в процессе (до рестарта). Пузырь
+/// ChatViewModel субагентов (встроенный чат в пузыре tool call): VM создаётся в
+/// RunSubagentAsync и живёт, пока субагент жив в процессе (до рестарта). Пузырь
 /// (MessageViewModel.SubagentChat) и popout-окно (ChatWindow.CreateWindowFor) ссылаются
 /// на один и тот же инстанс — окно закрывается, чат в пузыре остаётся.
+///
+/// Слой 2 (2026-11-27): реестр ВСЕХ живых субагентов по sessionId (не только «текущего») —
+/// subagent_send находит чат по ID. Субагенты «свободно плавающие»: любой чат может вести
+/// любого субагента, чат живёт до рестарта процесса (Clear() снимает только «текущий»).
 /// </summary>
 public static class SubagentChatRegistry
 {
     private static (string SessionId, ChatViewModel Chat)? _current;
+    private static readonly Dictionary<string, ChatViewModel> _chats = new();
 
     public static (string SessionId, ChatViewModel Chat)? Current => _current;
 
-    public static void SetCurrent(string sessionId, ChatViewModel chat) => _current = (sessionId, chat);
+    public static void SetCurrent(string sessionId, ChatViewModel chat)
+    {
+        _current = (sessionId, chat);
+        _chats[sessionId] = chat;
+    }
 
+    /// <summary>Снять «текущий» (окно закрыто) — чат остаётся в реестре (TryGet).</summary>
     public static void Clear() => _current = null;
+
+    /// <summary>Найти живого субагента по sessionId (subagent_send).</summary>
+    public static bool TryGet(string sessionId, out ChatViewModel chat) =>
+        _chats.TryGetValue(sessionId, out chat!);
+
+    /// <summary>Все живые субагенты (sessionId → chat).</summary>
+    public static IReadOnlyCollection<KeyValuePair<string, ChatViewModel>> All => _chats;
 }
