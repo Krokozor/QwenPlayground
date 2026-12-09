@@ -368,20 +368,22 @@ public sealed class QcpClient : IAsyncDisposable
                     break;
                 }
                 var resp = new QcpResponse { Envelope = env };
-                var respWait = RegisterBinaryWait(env, resp.Binaries);
+                // onComplete передаётся в RegisterBinaryWait и присваивается сборке ДО
+                // запуска таймаута: иначе гонка — таймаут мог сработать между возвратом
+                // RegisterBinaryWait и присвоением Complete, CompleteOnce отработал бы с
+                // null-колбэком, и TCS остался бы незаполненным (тул висел бы до общего
+                // таймаута). При respWait is null колбэк не используется — сетим результат
+                // сразу.
+                var respWait = RegisterBinaryWait(env, resp.Binaries, () => tcs.TrySetResult(resp));
                 if (respWait is null)
                     tcs.TrySetResult(resp);
-                else
-                    respWait.Complete = () => tcs.TrySetResult(resp);
                 break;
 
             case "event":
                 var qev = new QcpEvent { Envelope = env };
-                var evtWait = RegisterBinaryWait(env, qev.Binaries);
+                var evtWait = RegisterBinaryWait(env, qev.Binaries, () => EventReceived?.Invoke(qev));
                 if (evtWait is null)
                     EventReceived?.Invoke(qev);
-                else
-                    evtWait.Complete = () => EventReceived?.Invoke(qev);
                 break;
 
             case "state":
@@ -484,7 +486,7 @@ public sealed class QcpClient : IAsyncDisposable
     /// («ранние») кадры из буфера, остальные регистрирует в ожидании. null — все на месте.
     /// Read-loop не блокируется: BIN докладываются по мере прихода.
     /// </summary>
-    private PendingBinaries? RegisterBinaryWait(QcpEnvelope env, List<QcpBinaryFrame> target)
+    private PendingBinaries? RegisterBinaryWait(QcpEnvelope env, List<QcpBinaryFrame> target, Action onComplete)
     {
         if (env.BinaryRefs.Count == 0)
             return null;
@@ -510,7 +512,11 @@ public sealed class QcpClient : IAsyncDisposable
             {
                 EnvelopeId = env.Id,
                 Remaining = remaining,
-                Add = bin => target.Add(bin)
+                Add = bin => target.Add(bin),
+                // Complete присваивается ЗДЕСЬ, до запуска таймаута (см. DispatchAsync):
+                // иначе гонка «таймаут сработал до присвоения колбэка» → CompleteOnce с
+                // null → TCS незаполнен.
+                Complete = onComplete
             };
             foreach (var id in remaining)
                 _binWaiters[id] = pending;

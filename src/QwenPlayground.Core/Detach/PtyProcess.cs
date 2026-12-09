@@ -207,6 +207,8 @@ public sealed class PtyProcess : IDisposable
         int attrSize;
         InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, out attrSize);
         var attrList = Marshal.AllocHGlobal(attrSize);
+        PROCESS_INFORMATION pi = default;
+        bool started = false;
         try
         {
             if (!InitializeProcThreadAttributeList(attrList, 1, 0, out attrSize) ||
@@ -228,10 +230,11 @@ public sealed class PtyProcess : IDisposable
             if (!CreateProcessW(
                     null, commandLine, IntPtr.Zero, IntPtr.Zero,
                     bInheritHandles: false, EXTENDED_STARTUPINFO_PRESENT, IntPtr.Zero, workingDir,
-                    ref si, out var pi))
+                    ref si, out pi))
             {
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), $"CreateProcessW: {commandLine}");
             }
+            started = true;
 
             // Стороны пайпов, отданные PTY (inR, outW), родителю больше не нужны.
             CloseHandle(inR);
@@ -242,6 +245,28 @@ public sealed class PtyProcess : IDisposable
             ptyProcess._reader = Task.Run(ptyProcess.ReaderLoop);
             CloseHandle(pi.hThread);
             return ptyProcess;
+        }
+        catch
+        {
+            // Не стартовали (атрибуты / CreateProcessW): освободить все хэндлы и псевдоконсоль,
+            // иначе пайпы и PTY утекают до конца процесса. Стартовали, но обвязка упала
+            // (FileStream и т.п.): погасить процесс и освободить свои стороны пайпов.
+            if (!started)
+            {
+                CloseHandle(inR);
+                CloseHandle(inW);
+                CloseHandle(outR);
+                CloseHandle(outW);
+                ClosePseudoConsole(pty);
+            }
+            else
+            {
+                CloseHandle(inW);
+                CloseHandle(outR);
+                ClosePseudoConsole(pty);
+                try { Process.GetProcessById(pi.dwProcessId).Kill(true); } catch { /* уже ушёл */ }
+            }
+            throw;
         }
         finally
         {
