@@ -31,6 +31,12 @@ public sealed class LauncherConfig
     /// <summary>Автозапуск pigeon-сервера при «Запустить» приложения (docs/MESSANGER.md).</summary>
     public bool PigeonAutoStart { get; set; } = false;
 
+    /// <summary>
+    /// Автозапуск QwenRig как standalone-сервиса: при открытии лаунчера, если харнесс
+    /// не запущен и rig не отвечает — поднимается QwenRig.exe --rest.
+    /// </summary>
+    public bool RigAutoStart { get; set; } = false;
+
     /// <summary>Имя каталога внешних инструментов (относительно корня воркспейса).</summary>
     public string ExternalDir { get; set; } = SelfBuildPaths.ExternalDirName;
 

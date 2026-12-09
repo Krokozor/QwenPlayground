@@ -18,9 +18,24 @@ public partial class MainWindow : Window
         BuildToolsPanel();
         BuildEnvPanel();
         LoadPigeonPanel();
+        LoadRigPanel();
         LoadSettingsTab();
         _ = AutoSyncCheckAsync();
         _ = FillRepoFromOriginAsync();
+        _ = RigAutoStartCheckAsync();
+    }
+
+    /// <summary>
+    /// Автозапуск QwenRig (RigAutoStart): если харнесс не запущен и rig не отвечает —
+    /// поднимается standalone. Если харнесс запущен — ничего: его MCP-вотчдог owns rig.
+    /// </summary>
+    private async Task RigAutoStartCheckAsync()
+    {
+        if (!_config.RigAutoStart) return;
+        if (RigService.IsAppRunning()) return;
+        var (ok, msg) = await RigService.StartAsync(ToolRoot);
+        RigStatusText.Text = msg;
+        _ = LogAsync("rig autostart: " + msg);
     }
 
     /// <summary>
@@ -570,6 +585,69 @@ public partial class MainWindow : Window
         StatusText.Text = "Настройки сброшены к дефолтным";
     }
 
+    /// <summary>Строка в launcher.log (run/launcher.log) — видно в панели лога.</summary>
+    private static Task LogAsync(string message)
+    {
+        try
+        {
+            var logPath = Path.Combine(SelfBuildPaths.RunRoot, "launcher.log");
+            File.AppendAllText(logPath, $"[{DateTime.Now:O}] [launcher] {message}\n");
+        }
+        catch
+        {
+            // лог — best-effort
+        }
+        return Task.CompletedTask;
+    }
+
+    // ===== QwenRig (standalone-сервис) =====
+
+    private void LoadRigPanel()
+    {
+        RigAutoStartCheck.IsChecked = _config.RigAutoStart;
+        RigAutoStartCheck.Checked += (_, _) =>
+        {
+            _config.RigAutoStart = true;
+            _config.Save();
+        };
+        RigAutoStartCheck.Unchecked += (_, _) =>
+        {
+            _config.RigAutoStart = false;
+            _config.Save();
+        };
+        _ = RefreshRigStatusAsync();
+    }
+
+    private async Task RefreshRigStatusAsync()
+    {
+        var running = await RigService.IsRunningAsync();
+        RigStatusText.Text = (running ? "● " : "○ ") + RigService.StatusText(ToolRoot)
+                             + (running ? $" — {RigService.HealthUrl}" : "");
+    }
+
+    private async void RigStart_Click(object sender, RoutedEventArgs e)
+    {
+        RigStartButton.IsEnabled = false;
+        try
+        {
+            var (ok, msg) = await RigService.StartAsync(ToolRoot);
+            RigStatusText.Text = (ok ? "● " : "○ ") + msg;
+            _ = LogAsync("rig start: " + msg);
+        }
+        finally
+        {
+            RigStartButton.IsEnabled = true;
+        }
+    }
+
+    private async void RigStop_Click(object sender, RoutedEventArgs e)
+    {
+        var (ok, msg) = RigService.StopAsync();
+        RigStatusText.Text = (ok ? "● " : "○ ") + msg;
+        _ = LogAsync("rig stop: " + msg);
+        await Task.CompletedTask;
+    }
+
     // ===== Кнопки =====
 
     private async void StartButton_Click(object sender, RoutedEventArgs e)
@@ -582,6 +660,15 @@ public partial class MainWindow : Window
                 var ok = await PigeonService.StartAsync(ToolRoot);
                 StatusText.Text = ok ? "Pigeon: сервер запущен (автозапуск)" : "Pigeon: автозапуск не удался (собрать сервер?)";
             }
+
+            // Standalone rig уступает место MCP-инстансу харнесса: порт 8199 и
+            // sessions/ не могут обслуживать два процесса одновременно.
+            if (RigService.IsStandaloneRunning())
+            {
+                var (_, rigMsg) = RigService.StopAsync();
+                _ = LogAsync("app start: " + rigMsg);
+            }
+
             var pid = SwapService.StartCurrent();
             StatusText.Text += $" запущено (pid {pid}).";
         }

@@ -10,6 +10,7 @@ namespace QwenPlayground.Launcher.Tests;
 /// User-Agent header», а HttpClient заголовок не добавляет сам. Без него ВСЯ проверка
 /// обновлений молча возвращала «проверка не удалась», и сайдкар не писался вовсе.
 /// </summary>
+[Trait("Category", "Live")] // live-тесты к живому GitHub API; исключать `--filter Category!=Live`. CONTRIBUTING.
 public sealed class ToolManagerLiveTests
 {
     private static bool NetworkAvailable()
