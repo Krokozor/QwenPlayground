@@ -13,7 +13,7 @@ namespace QwenPlayground.Core.Tools.Builtins;
     "(relative paths) and the shell cwd operate around the new folder, and the system prompt " +
     "will show it. The folder must already exist — this tool does NOT create folders. " +
     "Use when the task switches to another project/folder: say it out loud, then call this. " +
-    "Pass an absolute path.")]
+    "Pass an absolute path.", Order = 450)]
 public sealed class SetSessionRootTool : AgentTool
 {
     [ToolParameter(

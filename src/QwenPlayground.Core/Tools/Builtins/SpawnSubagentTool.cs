@@ -27,7 +27,7 @@ namespace QwenPlayground.Core.Tools.Builtins;
     "- State explicitly: write code/files or only research (read, search, web).\n" +
     "- If possible — how the subagent can verify its own work (tests, build, commands).\n" +
     "- Do not duplicate the delegated work yourself. Trust the subagent's report; it is not visible to the owner — retell it yourself.\n\n" +
-    "The subagent window stays open: the owner can observe the work and continue the conversation with it.")]
+    "The subagent window stays open: the owner can observe the work and continue the conversation with it.", Order = 530)]
 public sealed class SpawnSubagentTool : AgentTool
 {
     [ToolParameter("Complete task formulation for the subagent: goal, context, constraints, what counts as the result. The subagent cannot see your context — describe everything it needs.", Required = true)]
@@ -63,6 +63,27 @@ public sealed class SpawnSubagentTool : AgentTool
         var outcome = await main.Subagents.SpawnAsync(task, Title?.Trim(), context.SlotId, cancellationToken);
         var note = outcome.KvNote is null ? string.Empty : $"\n\n[KV-cache note: {outcome.KvNote}]";
         var anchored = outcome.KvAnchored ? "The main agent's context was saved to a file and restored." : string.Empty;
-        return $"The subagent finished the task. {anchored}\n\n— Subagent report —\n{outcome.Report}{note}";
+
+        // Слой 2 (2026-11-27): авто-активация полки Subagents (настройка SubagentShelfAutoActivate):
+        // решил делегировать — инструменты управления (subagent_send/status/...) сами в промпте.
+        var shelfNote = string.Empty;
+        if (!string.IsNullOrEmpty(outcome.SessionId)
+            && QwenPlayground.Core.Settings.AppSettings.Get().SubagentShelfAutoActivate)
+        {
+            var result = new QwenPlayground.Core.Tools.ShelfState(context.SessionDir).Activate(
+                QwenPlayground.Core.Chat.ToolGroup.Subagents);
+            if (result == QwenPlayground.Core.Tools.ShelfResult.Activated)
+            {
+                shelfNote = "\n[Subagents shelf activated: subagent_send / subagent_status are now available.]";
+            }
+        }
+
+        var sessionLine = string.IsNullOrEmpty(outcome.SessionId)
+            ? string.Empty
+            : $"\nSession ID: {outcome.SessionId}\n" +
+              "[If you'll keep working with this subagent, record it in subagents.md in your session " +
+              "(ID + purpose) so you don't lose track of it.]";
+
+        return $"The subagent finished the task. {anchored}{sessionLine}\n\n— Subagent report —\n{outcome.Report}{note}{shelfNote}";
     }
 }

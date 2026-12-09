@@ -75,6 +75,118 @@ public static class SettingDisplay
         _ => value.ToString() ?? string.Empty
     };
 
+    /// <summary>
+    /// Печатает значение настройки (секрет — маркером, коллекция — развёрнуто).
+    /// Возвращает несколько строк для списков POCO (метка + построчные элементы) —
+    /// get_settings сам сдвигает вложенные строки.
+    /// </summary>
+    public static string[] FormatLines(PropertyInfo property, object? value)
+        => IsSecret(property)
+            ? [FormatSecret(value)]
+            : FormatValueLines(value);
+
+    /// <summary>
+    /// Коллекции печатаются содержимым, а не ToString() («System.Collections.Generic.List`1[...]»):
+    /// List&lt;string&gt; — одной строкой [a, b]; List&lt;Poco&gt; — счётчиком + построчно
+    /// (Name как метка, непустые скалярные поля, вложенные коллекции — счётчиком);
+    /// Dictionary — {K=V, ...} с обрезкой.
+    /// </summary>
+    public static string[] FormatValueLines(object? value)
+    {
+        switch (value)
+        {
+            case null:
+                return ["(null)"];
+            case string s:
+                return [Truncate(s, 120)];
+            case IEnumerable<string> strings:
+                return [FormatStringList(strings)];
+            case IDictionary<string, string> dict:
+                return [FormatDictionary(dict)];
+            case System.Collections.IEnumerable enumerable:
+                return FormatPocoList(enumerable);
+            default:
+                return [FormatPlain(value)];
+        }
+    }
+
+    private static string FormatStringList(IEnumerable<string> strings)
+    {
+        var items = strings.Select(s => Truncate(s, 60)).ToList();
+        if (items.Count == 0)
+        {
+            return "(empty)";
+        }
+        var text = "[" + string.Join(", ", items) + "]";
+        return Truncate(text, 200);
+    }
+
+    private static string FormatDictionary(IDictionary<string, string> dict)
+    {
+        if (dict.Count == 0)
+        {
+            return "(empty)";
+        }
+        var text = "{" + string.Join(", ", dict.Select(kv => $"{kv.Key}={Truncate(kv.Value, 60)}")) + "}";
+        return Truncate(text, 200);
+    }
+
+    private static string[] FormatPocoList(System.Collections.IEnumerable enumerable)
+    {
+        var items = enumerable.Cast<object>().ToList();
+        if (items.Count == 0)
+        {
+            return ["(empty)"];
+        }
+        var lines = new List<string> { $"{items.Count} entries" };
+        foreach (var item in items)
+        {
+            // Без отступа/тире: их добавляет вызывающий (get_settings), по уровню вложенности.
+            lines.Add(FormatPocoItem(item));
+        }
+        return lines.ToArray();
+    }
+
+    private static string FormatPocoItem(object item)
+    {
+        var properties = item.GetType()
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.CanRead)
+            .ToList();
+        var label = properties.FirstOrDefault(p => p.Name == "Name")?.GetValue(item) as string;
+        var parts = new List<string>();
+        foreach (var property in properties)
+        {
+            if (property.Name == "Name")
+            {
+                continue;
+            }
+            var value = property.GetValue(item);
+            if (value is null)
+            {
+                continue;
+            }
+            var rendered = value switch
+            {
+                string s when s.Length == 0 => null,
+                System.Collections.IEnumerable notString when notString is not string =>
+                    // Пустые коллекции — шум, пропускаем; непустые — счётчиком.
+                    notString.Cast<object>().Any() ? $"({notString.Cast<object>().Count()})" : null,
+                _ => Truncate(FormatPlain(value), 80)
+            };
+            if (rendered is not null)
+            {
+                parts.Add(rendered);
+            }
+        }
+        return string.IsNullOrEmpty(label)
+            ? string.Join(", ", parts)
+            : $"{label}: {string.Join(", ", parts)}";
+    }
+
+    private static string Truncate(string text, int max)
+        => text.Length <= max ? text : text[..max] + "…";
+
     /// <summary>Ответ set_setting: для секретов без эха значений (факт записи подтверждается).</summary>
     public static string ChangeMessage(string name, bool isSecret, object? oldValue, object? newValue)
         => isSecret

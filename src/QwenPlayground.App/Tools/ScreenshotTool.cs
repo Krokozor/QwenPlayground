@@ -24,7 +24,7 @@ namespace QwenPlayground.App.Tools;
     "response so you can SEE it in the next render. Use for UI self-testing: after changing the " +
     "UI, rebuild, take a screenshot, inspect it, and iterate. The 'app' region is captured via " +
     "PrintWindow, so it works even if the monitor is off. Call remove_attachments when done " +
-    "looking to free context.")]
+    "looking to free context.", Order = 400)]
 public sealed class ScreenshotTool : AgentTool
 {
     [ToolParameter("Region to capture: 'app' (own window, default) or 'screen' (entire primary screen).", Required = false)]

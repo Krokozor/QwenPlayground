@@ -21,7 +21,8 @@ namespace QwenPlayground.Core.Tools.Builtins;
     "in the next render. Pass absolute or workspace-relative file paths. Use for debugging UI, " +
     "inspecting screenshots, or reviewing known images. The images stay in the context until removed: " +
     "when you are TRULY done with them, it is RECOMMENDED (not required) to call remove_attachments " +
-    "to free context — do not remove images you still need, a reload costs a round-trip.")]
+    "to free context — do not remove images you still need, a reload costs a round-trip. " +
+    "To attach a file to an existing message (persist it in history) use attach_image instead.", Order = 200)]
 public sealed class LoadImageTool : AgentTool
 {
     [ToolParameter("File paths to images (jpg/png). Absolute or workspace-relative.", Required = true)]

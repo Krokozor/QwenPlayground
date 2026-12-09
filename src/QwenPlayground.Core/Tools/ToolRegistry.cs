@@ -35,7 +35,7 @@ public sealed class ToolRegistry
     // «субагент субагента» не имеет окна и некуда унести отчёт); rebuild_self —
     // субагент пересобирает приложение посреди чужого хода: родительский ход умирает,
     // отчёт теряется, KV-якорь остаётся висеть.
-    private static readonly HashSet<string> SubagentHardDenied = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> SubagentHardDenied = new(StringComparer.OrdinalIgnoreCase)
     {
         "spawn_subagent",
         "rebuild_self"
@@ -125,9 +125,13 @@ public sealed class ToolRegistry
     /// </summary>
     private void RepublishDefinitions()
     {
+        // (2026-11-12) Сортировка (Order, Name): Order задаётся в [Tool(Order = N)] для
+        // кластеров конфузабельных инструментов (рядом — локальный контраст при выборе);
+        // не задан (int.MaxValue) — хвост списка, по алфавиту. Порядок стабилен между ходами.
         _definitions = _tools.Values
             .Select(t => t.Definition)
-            .OrderBy(d => d.Name, StringComparer.Ordinal)
+            .OrderBy(d => d.Order)
+            .ThenBy(d => d.Name, StringComparer.Ordinal)
             .ToArray();
     }
 

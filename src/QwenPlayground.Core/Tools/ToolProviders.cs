@@ -104,27 +104,44 @@ public sealed class ReflectionToolProvider : IToolProvider
         }
         if (type == typeof(bool))
         {
-            return value.Equals("true", StringComparison.OrdinalIgnoreCase) || value == "1";
+            // Мелкая починка: невалидное bool больше НЕ тихо становится false.
+            if (value.Equals("true", StringComparison.OrdinalIgnoreCase) || value == "1") return true;
+            if (value.Equals("false", StringComparison.OrdinalIgnoreCase) || value == "0") return false;
+            throw new InvalidOperationException($"invalid boolean value '{value}'");
         }
         if (type == typeof(int))
         {
-            return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? result : 0;
+            // Мелкая починка: невалидное число больше НЕ тихо становится 0 (иначе max_bytes='abc'→unbounded, timeout→1с...).
+            return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result)
+                ? result
+                : throw new InvalidOperationException($"invalid integer value '{value}'");
         }
         if (type == typeof(long))
         {
-            return long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? result : 0L;
+            return long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result)
+                ? result
+                : throw new InvalidOperationException($"invalid integer value '{value}'");
         }
         if (type == typeof(double))
         {
-            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result) ? result : 0.0;
+            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result)
+                ? result
+                : throw new InvalidOperationException($"invalid number value '{value}'");
         }
         if (type == typeof(float))
         {
-            return float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result) ? result : 0f;
+            return float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result)
+                ? result
+                : throw new InvalidOperationException($"invalid number value '{value}'");
         }
         if (type.IsEnum)
         {
-            return Enum.TryParse(type, value, ignoreCase: true, out var result) ? result : Activator.CreateInstance(type);
+            // Мелкая починка: невалидное имя/число enum больше НЕ тихо становится default; Enum.IsDefined отсекает "999".
+            if (Enum.TryParse(type, value, ignoreCase: true, out var result) && Enum.IsDefined(type, result))
+            {
+                return result;
+            }
+            throw new InvalidOperationException($"invalid value '{value}' for enum '{type.Name}'");
         }
         if (type == typeof(object))
         {
@@ -241,6 +258,7 @@ public sealed class ReflectionToolProvider : IToolProvider
         {
             Name = attribute.Name,
             Description = attribute.Description,
+            Order = attribute.Order,
             Parameters = parameters,
             Group = attribute.Group
         };

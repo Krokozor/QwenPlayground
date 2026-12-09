@@ -1,7 +1,8 @@
 namespace QwenPlayground.Core.Tools.Builtins;
 
 [Tool("glob", "Find files by glob pattern relative to project root, e.g. src/**/*.cs. " +
-              "For more than 200 matches the full list is attached and the reply shows the first 200.")]
+              "For more than 200 matches the full list is attached and the reply shows the first 200. " +
+              "Finds files by name; to search their contents use grep.", Order = 100)]
 public sealed class GlobTool : AgentTool
 {
     private const int MaxResults = 200;

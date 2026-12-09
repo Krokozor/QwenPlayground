@@ -33,7 +33,7 @@ internal static class TodoFormat
 /// создаётся). Список периодически напоминает себе в state-блоке; владелец может
 /// править его вручную в панели TODO над чатом.
 /// </summary>
-[Tool("TODO_add", "Add goals to this session's TODO list (TODO.json in the session folder; created if absent). The list is reminded in the <state> block periodically and right after changes; the owner can edit it in the TODO panel above the chat. Returns the updated numbered list.")]
+[Tool("TODO_add", "Add goals to this session's TODO list (TODO.json in the session folder; created if absent). The list is reminded in the <state> block periodically and right after changes; the owner can edit it in the TODO panel above the chat. Returns the updated numbered list.", Order = 300)]
 public sealed class TodoAddTool : AgentTool
 {
     [ToolParameter("Goals to add (array of strings; empty/whitespace entries are skipped)", Required = true)]
@@ -72,7 +72,7 @@ public sealed class TodoAddTool : AgentTool
 /// state-блока и в выводе TODO_add): done — отметить выполненным, undone — снять
 /// отметку, remove — удалить из списка. Индексы за пределами списка пропускаются.
 /// </summary>
-[Tool("TODO_manage", "Operate on TODO items by 1-based index (numbering as shown in the <state> reminder / TODO_add output). Operation: 'done' (mark completed), 'undone' (unmark), 'remove' (delete from list). Out-of-range indices are skipped. Returns the updated numbered list.")]
+[Tool("TODO_manage", "Operate on TODO items by 1-based index (numbering as shown in the <state> reminder / TODO_add output). Operation: 'done' (mark completed), 'undone' (unmark), 'remove' (delete from list). Out-of-range indices are skipped. Returns the updated numbered list.", Order = 310)]
 public sealed class TodoManageTool : AgentTool
 {
     [ToolParameter("1-based indices of the items to operate on (array of integers)", Required = true)]

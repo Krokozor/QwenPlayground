@@ -15,7 +15,7 @@ namespace QwenPlayground.App.Tools;
 [Tool("app_window",
     "Control your own app window: maximize to full screen, restore to windowed, or focus it on " +
     "top of everything. The window is small right after a rebuild/restart — call 'maximize' first " +
-    "so the following screenshot captures the full UI. Actions: maximize | restore | focus.")]
+    "so the following screenshot captures the full UI. Actions: maximize | restore | focus.", Order = 420)]
 public sealed class AppWindowTool : AgentTool
 {
     [ToolParameter(

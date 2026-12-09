@@ -3,7 +3,7 @@ using QwenPlayground.Core.Serialization;
 
 namespace QwenPlayground.Core.Tools.Builtins;
 
-[Tool("write_file", "Write text to a file, creating directories if needed. Overwrites the file completely.")]
+[Tool("write_file", "Write text to a file, creating directories if needed. Overwrites the file completely.", Order = 140)]
 public sealed class WriteFileTool : AgentTool
 {
     [ToolParameter("File path relative to project root", Required = true)]

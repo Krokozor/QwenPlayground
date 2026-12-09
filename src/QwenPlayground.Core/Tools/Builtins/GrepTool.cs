@@ -6,7 +6,7 @@ namespace QwenPlayground.Core.Tools.Builtins;
 /// <summary>В чат идёт ограниченное превью, полный список совпадений сохраняется в артефакт.</summary>
 [Tool("grep", "Search file contents with a regex. Returns matching lines as path:line: text. " +
               "The preview is capped (max 100 matches / ~8KB / 240 chars per line); " +
-              "when capped, the complete result is attached.")]
+              "when capped, the complete result is attached. Searches contents; to find files by name use glob.", Order = 110)]
 public sealed class GrepTool : AgentTool
 {
     private const int MaxMatches = 100;

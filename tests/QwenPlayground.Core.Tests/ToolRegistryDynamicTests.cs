@@ -68,6 +68,9 @@ public sealed class ToolRegistryDynamicTests
     public void Definitions_RemainSortedAfterRegistration()
     {
         // Порядок в промпте стабилен и не «дышит» после динамической регистрации.
+        // (2026-11-12) Сортировка (Order, Name): инструменты с явным [Tool(Order = N)] —
+        // первыми по Order, остальные (Order = int.MaxValue, включая динамические) —
+        // хвостом, по алфавиту.
         _registry.Register(new ToolEntry
         {
             Definition = new ToolDefinition { Name = "zzz_last", Description = "", Parameters = new JsonObject() },
@@ -80,9 +83,15 @@ public sealed class ToolRegistryDynamicTests
         });
 
         var names = _registry.Definitions.Select(d => d.Name).ToList();
-        var sorted = names.OrderBy(n => n, StringComparer.Ordinal).ToList();
+        var sorted = _registry.Definitions
+            .OrderBy(d => d.Order)
+            .ThenBy(d => d.Name, StringComparer.Ordinal)
+            .Select(d => d.Name)
+            .ToList();
 
         Assert.Equal(sorted, names);
+        // Динамический инструмент без Order попал в хвостовую (алфавитную) группу.
+        Assert.Equal("zzz_last", names[^1]);
     }
 
     [Fact]

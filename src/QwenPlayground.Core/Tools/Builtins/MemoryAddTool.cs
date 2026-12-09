@@ -11,7 +11,7 @@ namespace QwenPlayground.Core.Tools.Builtins;
 /// факт сразу со слоями; не успела (короткий таймаут) или недоступна — Flush на heartbeat
 /// догонит, до тех пор реколл работает текстовым overlap'ом.
 /// </summary>
-[Tool("memory_add", "Save a long-term fact to agent memory: decisions, error fixes, preferences, important identifiers. Write only the fact itself, self-contained — classification is done by the system.")]
+[Tool("memory_add", "Save a long-term fact to agent memory: decisions, error fixes, preferences, important identifiers. Write only the fact itself, self-contained — classification is done by the system.", Order = 320)]
 public sealed class MemoryAddTool : AgentTool
 {
     [ToolParameter("The fact to remember. Self-contained: it must make sense without the conversation context.", Required = true)]

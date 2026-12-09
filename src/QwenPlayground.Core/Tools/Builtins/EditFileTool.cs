@@ -3,7 +3,7 @@ using QwenPlayground.Core.Serialization;
 
 namespace QwenPlayground.Core.Tools.Builtins;
 
-[Tool("edit_file", "Replace exact text in a file. old_string must match the file content exactly once. Line endings are tolerated: if the exact match fails, both the file and old_string are normalized to LF before matching (handles CRLF and mixed-EOL files); the result is written back with the file's dominant EOL.")]
+[Tool("edit_file", "Replace exact text in a file. old_string must match the file content exactly once. Line endings are tolerated: if the exact match fails, both the file and old_string are normalized to LF before matching (handles CRLF and mixed-EOL files); the result is written back with the file's dominant EOL.", Order = 130)]
 public sealed class EditFileTool : AgentTool
 {
     [ToolParameter("File path relative to project root", Required = true)]

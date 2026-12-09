@@ -10,7 +10,7 @@ namespace QwenPlayground.Core.Tools.Builtins;
 [Tool("message_edit_content",
     "Edit the content of a message by its stable <id=N> (the id shown at the start of the message). " +
     "Use to discard a large tool result (replace it with a short pointer to free context) or to save it to a file first. " +
-    "The message is NOT deleted — only its content changes, preserving tool_call→tool_result pairing and id stability.")]
+    "The message is NOT deleted — only its content changes, preserving tool_call→tool_result pairing and id stability.", Order = 330)]
 public sealed class MessageEditContentTool : AgentTool
 {
     [ToolParameter("The stable message id (the <id=N> shown at the start of the message).", Required = true)]

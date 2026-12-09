@@ -13,7 +13,7 @@ namespace QwenPlayground.App.Tools;
     "Switch the tab of your own app window so you can inspect a different screen. Known tabs: " +
     "'Чат' (chat), 'Превью промпта' (prompt preview), 'Настройки' (settings), 'Память' (memory), " +
     "'Суммаризация' (summarization), 'Диагностика' (diagnostics), 'Браузер' (browser). Accepts the tab header text " +
-    "(case-insensitive) or a 1-based index. Pair with the screenshot tool to see the result.")]
+    "(case-insensitive) or a 1-based index. Pair with the screenshot tool to see the result.", Order = 410)]
 public sealed class SwitchTabTool : AgentTool
 {
     [ToolParameter("Tab to switch to: header text (e.g. 'Настройки') or 1-based index (e.g. '3').", Required = true)]

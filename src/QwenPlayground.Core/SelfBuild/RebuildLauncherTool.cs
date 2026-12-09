@@ -8,7 +8,7 @@ namespace QwenPlayground.Core.SelfBuild;
     "Use after modifying the launcher's code (e.g. adding a new external tool to the config, " +
     "or changing the launcher's logic). The GUI launcher must be CLOSED (it locks the binary in " +
     "launcher/) — if it is running, close it first and call again. No restart: the launcher is just " +
-    "rebuilt; reopen the GUI to use the new version.")]
+    "rebuilt; reopen the GUI to use the new version.", Order = 470)]
 public sealed class RebuildLauncherTool : AgentTool
 {
     public override async Task<string> ExecuteAsync(ToolContext context, CancellationToken cancellationToken)

@@ -13,7 +13,7 @@ namespace QwenPlayground.Core.Tools.Builtins;
     "Attach a file (image/document) to a message by its stable <id=N>. The file is copied into the " +
     "session's artifact folder (sessions/main/artifacts/msg_<id>/) and will be rendered into the prompt " +
     "when that message is included (multimodal: the model will see the image). Use to give the model a " +
-    "picture or document to look at.")]
+    "picture or document to look at. To inspect a file from disk right now, use load_image instead.", Order = 210)]
 public sealed class AttachImageTool : AgentTool
 {
     [ToolParameter("The stable message ID to attach the file to (the <id=N> shown at the start of the message).", Required = true)]

@@ -10,4 +10,7 @@ public sealed class ToolDefinition
 
     /// <summary>Группа (полка): Core — всегда в промпте; остальные — активируются по требованию.</summary>
     public ToolGroup Group { get; init; } = ToolGroup.Core;
+
+    /// <summary>Порядок в промпте: сортировка (Order, Name). int.MaxValue — не задан.</summary>
+    public int Order { get; init; } = int.MaxValue;
 }

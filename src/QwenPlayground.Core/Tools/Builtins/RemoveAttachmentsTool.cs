@@ -12,7 +12,7 @@ namespace QwenPlayground.Core.Tools.Builtins;
     "Remove all attachments (images) from one or more messages by their stable IDs. This frees " +
     "context: the markers disappear from the render and the base64 is no longer sent to the server. " +
     "Use after you are done looking at loaded images; pass several IDs to clean up multiple " +
-    "messages in one call. Returns the number of files removed.")]
+    "messages in one call. Returns the number of files removed.", Order = 220)]
 public sealed class RemoveAttachmentsTool : AgentTool
 {
     [ToolParameter("Stable message IDs to remove attachments from (one or more).", Required = true)]

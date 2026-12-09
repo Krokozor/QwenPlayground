@@ -16,7 +16,7 @@ namespace QwenPlayground.Core.Tools.Builtins;
     "The in-memory settings model (AppSettings) is the source of truth for the live process, " +
     "so this mutates it and persists to settings.json atomically — writing the file alone would have no effect. " +
     "Use get_settings to list valid names and current values. " +
-    "Nested setting groups use dotted paths, e.g. Mail.Password. Secret properties ([SettingSecret]) are accepted but never echoed.")]
+    "Nested setting groups use dotted paths, e.g. Mail.Password. Secret properties ([SettingSecret]) are accepted but never echoed.", Order = 440)]
 public sealed class SetSettingTool : AgentTool
 {
     [ToolParameter("AppSettings property name to change, e.g. MaxTokens, Endpoint, ReasoningEffort, Temperature, or a dotted nested path like Mail.Password. See get_settings for the full list.", Required = true)]

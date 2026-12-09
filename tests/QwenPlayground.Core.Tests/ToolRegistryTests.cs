@@ -50,7 +50,13 @@ public sealed class ToolRegistryTests : IDisposable
         Assert.True(properties.ContainsKey("command"));
         Assert.True(properties.ContainsKey("timeout_seconds"));
         Assert.Equal("integer", properties["timeout_seconds"]!["type"]!.GetValue<string>());
-        Assert.Contains("command", shell.Parameters["required"]!.AsArray().Select(n => n!.GetValue<string>()));
+        // command — необязательный: для action=list команда не нужна (решение 2026-11-19).
+        var required = shell.Parameters["required"] is { } req
+            ? req.AsArray().Select(n => n!.GetValue<string>()).ToList()
+            : new List<string>();
+        Assert.DoesNotContain("command", required);
+        Assert.True(properties.ContainsKey("interpreter"));
+        Assert.True(properties.ContainsKey("action"));
     }
 
     [Fact]

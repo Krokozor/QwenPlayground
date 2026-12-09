@@ -13,7 +13,7 @@ namespace QwenPlayground.Core.Tools.Builtins;
     "List all application settings (AppSettings) with their current in-memory values and types. " +
     "The in-memory model is the live source of truth; settings.json on disk may be stale. " +
     "Use before set_setting to see valid names and current values. " +
-    "Secret properties ([SettingSecret]) are shown as <hidden — set, N chars> / <hidden — empty> — their values are never printed.")]
+    "Secret properties ([SettingSecret]) are shown as <hidden — set, N chars> / <hidden — empty> — their values are never printed.", Order = 430)]
 public sealed class GetSettingTool : AgentTool
 {
     public override Task<string> ExecuteAsync(ToolContext context, CancellationToken cancellationToken)
@@ -35,17 +35,32 @@ public sealed class GetSettingTool : AgentTool
                              .Where(p => p.CanRead && p.CanWrite)
                              .OrderBy(p => p.Name, StringComparer.Ordinal))
                 {
-                    lines.Add($"  - {sub.Name} ({TypeName(sub.PropertyType)}): {SettingDisplay.Format(sub, sub.GetValue(value))}");
+                    AddValueLines(lines, $"  - {sub.Name} ({TypeName(sub.PropertyType)}):", sub, sub.GetValue(value));
                 }
             }
             else
             {
-                lines.Add($"- {property.Name} ({TypeName(property.PropertyType)}): {SettingDisplay.Format(property, value)}");
+                AddValueLines(lines, $"- {property.Name} ({TypeName(property.PropertyType)}):", property, value);
             }
         }
         lines.Add("");
         lines.Add("Change one with set_setting(name, value). Nested groups use dotted paths, e.g. Mail.Password.");
         return Task.FromResult(string.Join("\n", lines));
+    }
+
+    /// <summary>
+    /// Добавляет строку «name (type): value»; если значение разворачивается в несколько
+    /// строк (список POCO), первая идёт после «:», остальные — на уровне вложенности.
+    /// </summary>
+    private static void AddValueLines(List<string> lines, string prefix, PropertyInfo property, object? value)
+    {
+        var valueLines = SettingDisplay.FormatLines(property, value);
+        lines.Add(prefix + valueLines[0]);
+        var indent = new string(' ', prefix.TakeWhile(c => c == ' ').Count() + 2);
+        for (var i = 1; i < valueLines.Length; i++)
+        {
+            lines.Add(indent + "- " + valueLines[i]);
+        }
     }
 
     private static string TypeName(Type type)

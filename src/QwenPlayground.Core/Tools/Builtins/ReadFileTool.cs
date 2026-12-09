@@ -20,7 +20,8 @@ namespace QwenPlayground.Core.Tools.Builtins;
                     "read at all — the reply gives its size and line count and asks for a range, so " +
                     "pass offset/limit to read exactly what you need (e.g. offset=1 limit=200). " +
                     "Explicit reads are never auto-capped. Long lines are capped at 400 chars; " +
-                    "if truncated, continue with offset.")]
+                    "if truncated, continue with offset. Use when you already know the file; " +
+                    "to find files by name use glob, to find text use grep.", Order = 120)]
 public sealed class ReadFileTool : AgentTool
 {
     private const int MaxLineChars = 400;

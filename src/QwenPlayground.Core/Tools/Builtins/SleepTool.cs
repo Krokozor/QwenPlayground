@@ -7,7 +7,7 @@ namespace QwenPlayground.Core.Tools.Builtins;
 /// </summary>
 [Tool("sleep", "Wait (do nothing) for N seconds. Use when real time must pass and page loading doesn't cover it: " +
                "countdown timers, 'watch the ad for X seconds' captchas, rate limits, long animations. " +
-               "Max 300 seconds. For waiting on a page element to appear/disappear, use browser_wait instead.")]
+               "Max 300 seconds. For waiting on a page element to appear/disappear, use browser_wait instead.", Order = 510)]
 public sealed class SleepTool : AgentTool
 {
     [ToolParameter("Seconds to wait (1-300)", Required = true)]

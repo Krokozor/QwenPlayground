@@ -9,7 +9,7 @@ namespace QwenPlayground.Core.Tools.Builtins;
 /// Сбрасывает nag-счётчик в AgentLoop. Отписка пишется в logs/sanity.md — мини-журнал траектории.
 /// Дополнительно — ординальная проба на компаньон-модели: оценка 0–9 + энтропия (уверенность).
 /// </summary>
-[Tool("sanity_check", "Self-check during a long turn: describe what you are doing and whether there is progress. Resets the nag counter; the reply is journaled to logs/sanity.md.")]
+[Tool("sanity_check", "Self-check during a long turn: describe what you are doing and whether there is progress. Resets the nag counter; the reply is journaled to logs/sanity.md.", Order = 540)]
 public sealed class SanityCheckTool : AgentTool
 {
     [ToolParameter("Briefly: what are you doing right now, is there progress, should you change strategy?", Required = true)]

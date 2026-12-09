@@ -42,7 +42,7 @@ namespace QwenPlayground.Core.SelfBuild;
     "rollback to the old version. Pre-rebuild check: the launcher GUI must be running (exactly one " +
     "instance) and the watchdog alive; otherwise the tool REFUSES to build. " +
     "XAML: invalid XML (e.g. a raw '<' in an attribute) is reported directly with file:line:col. " +
-    "XAML bindings / x:Name issues are caught by the full build with MC#### codes.")]
+    "XAML bindings / x:Name issues are caught by the full build with MC#### codes.", Order = 460)]
 public sealed class RebuildSelfTool : AgentTool
 {
     // Общий Roslyn-воркспейс (см. RoslynService.Shared). Pre-check гоняет его в отдельном
