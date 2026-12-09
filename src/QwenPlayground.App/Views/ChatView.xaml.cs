@@ -184,6 +184,41 @@ public partial class ChatView : UserControl
 
     private void ShelfPopup_Closed(object sender, System.EventArgs e) => _shelfMenuOpen = false;
 
+    // ── QCP-панель (🔌): те же правила, что у ShelfButton (перекрывающееся открытие),
+    // плюс таймер обновления, пока меню открыто: статусы модулей меняются с фона
+    // (crash, авто-рестарт, ambient state) — меню должно это показывать.
+    private bool _qcpMenuOpen;
+    private DispatcherTimer? _qcpTimer;
+
+    private void QcpButton_Click(object sender, RoutedEventArgs e)
+    {
+        _chat?.QcpMenu.Refresh();
+        if (QcpPopup is null)
+        {
+            return;
+        }
+        if (_qcpMenuOpen)
+        {
+            _qcpMenuOpen = false; // Popup уже закрылся на press
+            return;
+        }
+        _qcpMenuOpen = true;
+        QcpPopup.IsOpen = true;
+    }
+
+    private void QcpPopup_Opened(object sender, EventArgs e)
+    {
+        _qcpTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _qcpTimer.Tick += (_, _) => _chat?.QcpMenu.Refresh();
+        _qcpTimer.Start();
+    }
+
+    private void QcpPopup_Closed(object sender, System.EventArgs e)
+    {
+        _qcpMenuOpen = false;
+        _qcpTimer?.Stop();
+    }
+
     // Рабочая папка сессии (план 2026-10-01): Enter в поле — применить (валидация в VM).
     private void SessionRootBox_KeyDown(object sender, KeyEventArgs e)
     {
@@ -233,6 +268,67 @@ public partial class ChatView : UserControl
     }
 
     private void CSharpPopup_Closed(object sender, System.EventArgs e) => _csharpMenuOpen = false;
+
+    // ── Кнопки-группы тулбара (Popup, паттерн ShelfButton) ───────────────────────────
+    // Тулбар перегружен: «Сжать»/«Сжатие» и «Сохранить чат»/«Скопировать чат» убраны
+    // в меню-попапы. Механизм тот же, что у полок: Button + Popup (StaysOpen=False —
+    // закрывается на клик вне). Отличие от ShelfMenu: пункты командные, поэтому после
+    // клика по пункту попап закрываем явно (Click всплывает на StackPanel ПОСЛЕ того,
+    // как MenuItem исполнил Command — команда уже запущена).
+
+    private bool _compactGroupOpen;
+
+    private void CompactGroupButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (CompactGroupPopup is null)
+        {
+            return;
+        }
+        if (_compactGroupOpen)
+        {
+            _compactGroupOpen = false; // Popup уже закрылся на press
+            return;
+        }
+        _compactGroupOpen = true;
+        CompactGroupPopup.IsOpen = true;
+    }
+
+    private void CompactGroupPopup_Closed(object sender, System.EventArgs e) => _compactGroupOpen = false;
+
+    private void CompactGroupMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (CompactGroupPopup is not null && CompactGroupPopup.IsOpen)
+        {
+            CompactGroupPopup.IsOpen = false;
+        }
+    }
+
+    private bool _chatGroupOpen;
+
+    private void ChatGroupButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ChatGroupPopup is null)
+        {
+            return;
+        }
+        if (_chatGroupOpen)
+        {
+            _chatGroupOpen = false; // Popup уже закрылся на press
+            return;
+        }
+        _chatGroupOpen = true;
+        ChatGroupPopup.IsOpen = true;
+    }
+
+    private void ChatGroupPopup_Closed(object sender, System.EventArgs e) => _chatGroupOpen = false;
+
+    private void ChatGroupMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (ChatGroupPopup is not null && ChatGroupPopup.IsOpen)
+        {
+            ChatGroupPopup.IsOpen = false;
+        }
+    }
 
     /// <summary>Ctrl+V: если в буфере картинка — вкладываем её (текстовую вставку не трогаем).</summary>
     private void OnInputPreviewKeyDown(object sender, KeyEventArgs e)

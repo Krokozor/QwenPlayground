@@ -62,6 +62,12 @@ public partial class ChatViewModel : ObservableObject {
     /// <summary>Разговор (read-доступ для программных потребителей: отчёт субагента в spawn-флоу).</summary>
     public ChatLog Log => _runtime.Log;
 
+    /// <summary>
+    /// Continue-ход (subagent_continue, слой 3, 2026-11-27): ContinueLastAssistant —
+    /// «дальше, где остановился». Для случая, когда последний ход оборвался/пустой.
+    /// </summary>
+    public Task ContinueTurnAsync() => TurnView.GenerateAsync(continueLastAssistant: true);
+
     /// <summary>Селектор сессий + wake + настройка чата: только в главном окне.</summary>
     public bool ShowSessionPicker => !Pinned;
 
@@ -161,8 +167,17 @@ public partial class ChatViewModel : ObservableObject {
         }
     }
 
-    /// <summary>Чат занят (нельзя принимать новые ходы/ручную компакцию). Вычисляется из FSM.</summary>
-    public bool IsBusy => _runtime.ChatState.IsBusy;
+    /// <summary>
+    /// Чат занят (нельзя принимать новые ходы). Обновляется из FSM (StateChanged):
+    /// ранее это было обычное свойство без уведомлений, и CompactCommand (CanExecute по
+    /// методу CanInteract — без отслеживания зависимостей) перечитывался только на
+    /// пользовательских событиях WPF (CommandManager.RequerySuggested): после конца хода
+    /// кнопка «Сжать» оставалась серой, хотя состояние уже было Idle.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CompactCommand))]
+    [NotifyCanExecuteChangedFor(nameof(WakeNowCommand))]
+    private bool _isBusy;
 
     private bool CanInteract() => !IsBusy;
 
@@ -239,6 +254,13 @@ public partial class ChatViewModel : ObservableObject {
     public ShelfUiViewModel Shelves { get; }
 
     /// <summary>
+    /// Панель QCP-модулей в тулбаре чата (🔌 + Popup): список внешних модулей, их
+    /// runtime-статус и тумблеры connect/disconnect. QCP глобален (процессный ресурс
+    /// харнесса, не per-session), поэтому VM не зависит от сессии — Refresh при открытии.
+    /// </summary>
+    public QcpMenuViewModel QcpMenu { get; }
+
+    /// <summary>
     /// Панель TODO в тулбаре чата (кнопка «TODO» + сворачиваемая панель): ручной просмотр/
     /// правка TODO-списка текущей сессии (sessions/&lt;id&gt;/TODO.json — тот же файл, что и у
     /// тулов TODO_add/TODO_manage; правки идут с источником «user»).
@@ -259,7 +281,13 @@ public partial class ChatViewModel : ObservableObject {
         _scheduleSettingsSave = scheduleSettingsSave;
         _goToSettings = goToSettings;
 
+        // IsBusy — зеркало FSM: на каждом переходе перечитывается, и NotifyCanExecuteChangedFor
+        // на _isBusy сам разбудит CanExecute кнопок (без ожидания пользовательского клика).
+        _isBusy = _runtime.ChatState.IsBusy;
+        _runtime.ChatState.StateChanged += (_, _) => IsBusy = _runtime.ChatState.IsBusy;
+
         Shelves = new(() => SessionDir());
+        QcpMenu = new();
         Todo = new(() => SessionDir());
         // Общий KV-контроллер и спавнер (фаза 3, план 2026-09-28): панель сессий не
         // конструирует свои new — слоты и occupancy идут через сервисы Main.
@@ -332,7 +360,17 @@ public partial class ChatViewModel : ObservableObject {
 
     private void StartHeartbeat() {
         _heartbeatTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
-        _heartbeatTimer.Tick += (_, _) => _runtime.Heartbeat?.Tick();
+        _heartbeatTimer.Tick += (_, _) =>
+        {
+            _runtime.Heartbeat?.Tick();
+            // Detach-pump (решение владельца, 2026-11-19): недоставленные события выхода
+            // текущей сессии + свободный чат → wake (паттерн pigeon: занятый чат видел их
+            // в state-блоке, освободился — получили отдельный ход).
+            if (QwenPlayground.Core.Detach.DetachManager.TryGet(SessionDir(), out var detach))
+            {
+                detach.TryWakeIfIdle();
+            }
+        };
         _heartbeatTimer.Start();
     }
 
@@ -543,9 +581,23 @@ public partial class ChatViewModel : ObservableObject {
         SaveCurrent();
     }
 
-    /// <summary>Ручная компакция из UI.</summary>
-    [RelayCommand(CanExecute = nameof(CanInteract))]
+    /// <summary>
+    /// Ручная компакция из UI. Доступна и ВРЕМЯ хода (Generating): в этом случае запрос
+    /// откладывается — ContextMaintenance ставит флаг, гварда выполнит сжатие между
+    /// итерациями (перед следующим вызовом модели). Серая только в Compacting/AwaitingConfirmation.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanCompact))]
     private async Task CompactAsync() => await _runtime.Maintenance.CompactFromUiAsync();
+
+    /// <summary>
+    /// «Суммаризовать весь контекст»: весь разговор после system уходит в слои L1/L2/L3,
+    /// в чате остаётся только system-промпт (слои инжектятся в него). Побег из лупа —
+    /// почти новая сессия, но с памятью. Те же правила доступности, что и «Сжать».
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanCompact))]
+    private async Task CompactAllAsync() => await _runtime.Maintenance.CompactAllFromUiAsync();
+
+    private bool CanCompact() => _runtime.ChatState.Current is ChatState.Idle or ChatState.Generating;
 
     /// <summary>Скрыть панель live-превью сжатия («×» на панели).</summary>
     [RelayCommand]

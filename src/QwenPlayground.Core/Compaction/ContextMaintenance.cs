@@ -23,6 +23,10 @@ namespace QwenPlayground.Core.Compaction;
 /// авто-вызов (бюджет-гварда) не трогает FSM — цикл остаётся в Generating.
 /// Ошибки сжатия наружу не бросаются — уходят в статус (бэкап уже снят, история цела).
 /// Ручная компакция во время Generating не блокирует цикл, а ставится в очередь флагом.
+///
+/// Два режима ручной компакции: «сжать» (хвост по keepRatio, остальное — в слои) и
+/// «суммаризовать весь контекст» (вся история после system → слои, в чате остаётся
+/// только system-промпт) — тот же конвейер, разница только в границе.
 /// </summary>
 public sealed class ContextMaintenance
 {
@@ -47,6 +51,7 @@ public sealed class ContextMaintenance
     private readonly Action? _onCompacted;
 
     private bool _requested; // ручная компакция, запрошенная во время Generating
+    private bool _requestedFull; // ...и это был полный режим (суммаризация всего контекста)
 
     public ContextMaintenance(
         ChatLog conversation,
@@ -95,12 +100,16 @@ public sealed class ContextMaintenance
         var exceeded = effective - estimated <
                        AppSettings.Get().MaxTokens + ContextCompactor.CompactionReserveTokens;
         var compact = exceeded || _requested;
+        var requestedFull = _requestedFull;
         _requested = false;
+        _requestedFull = false;
         if (compact)
         {
             // Точный размер следующего промпта уже посчитан гвардой — передаём:
             // граница компакции строится на серверных счётчиках (см. MessageTokenWeights).
-            await RunAsync(fromAgentLoop: true, nextPromptTokens: estimated, cancellationToken);
+            // requestedFull — режим ручной компакции, запрошенной во время Generating:
+            // бюджет-переполнение (exceeded) всегда частичное, полный — только по просьбе.
+            await RunAsync(fromAgentLoop: true, full: requestedFull, nextPromptTokens: estimated, cancellationToken);
             // Компакция изменила разговор — кэш /tokenize устарел (счёт ДО компактации).
             // Без пересчёта state-блок этой же итерации покажет до-компакционное значение
             // (баг 2026-11-05: 262144/262144 вместо ~144k на первом ходу после компактации).
@@ -122,8 +131,15 @@ public sealed class ContextMaintenance
         }
     }
 
-    /// <summary>Ручная компакция из UI.</summary>
-    public async Task CompactFromUiAsync() => await RunAsync(fromAgentLoop: false, nextPromptTokens: null, CancellationToken.None);
+    /// <summary>Ручная компакция из UI (хвост по keepRatio, остальное — в слои).</summary>
+    public async Task CompactFromUiAsync() => await RunAsync(fromAgentLoop: false, full: false, nextPromptTokens: null, CancellationToken.None);
+
+    /// <summary>
+    /// Ручная «суммаризовать весь контекст» из UI: тот же конвейер слоёв L1/L2/L3, но
+    /// граница — конец чата (весь разговор после system уходит в слои, в чате остаётся
+    /// только system-промпт). Побег из лупа: почти новая сессия, но с памятью.
+    /// </summary>
+    public async Task CompactAllFromUiAsync() => await RunAsync(fromAgentLoop: false, full: true, nextPromptTokens: null, CancellationToken.None);
 
     /// <summary>
     /// Принудительная компакция: сервер сказал 400 «промпт не влезает» (ContextOverflowException)
@@ -134,48 +150,64 @@ public sealed class ContextMaintenance
     public Task ForceCompactAsync(CancellationToken cancellationToken)
     {
         DiagnosticsLog.Log("compaction: FORCED (server 400 context overflow)");
-        return RunAsync(fromAgentLoop: true, nextPromptTokens: null, cancellationToken, throwOnFailure: true);
+        return RunAsync(fromAgentLoop: true, full: false, nextPromptTokens: null, cancellationToken, throwOnFailure: true);
     }
 
-    private async Task RunAsync(bool fromAgentLoop, int? nextPromptTokens,
+    private async Task RunAsync(bool fromAgentLoop, bool full, int? nextPromptTokens,
         CancellationToken cancellationToken, bool throwOnFailure = false)
     {
-        DiagnosticsLog.Log($"compaction: begin (fromAgentLoop={fromAgentLoop}, messages={_conversation.Count})");
+        DiagnosticsLog.Log($"compaction: begin (fromAgentLoop={fromAgentLoop}, full={full}, messages={_conversation.Count})");
         var sw = System.Diagnostics.Stopwatch.StartNew();
 
         // Ручная компакция: если мы в Generating — ставим флаг, а не блокируем цикл.
         // Проверяем ДО счёта: в Generating точный промпт всё ещё меняется, считать зря.
+        // Режим (partial/full) запоминается: гварда выполнит сжатие между итерациями.
         if (!fromAgentLoop && _chat.Current == ChatState.Generating)
         {
             _requested = true;
-            _ui.SetStatus("компакция запрошена — выполнится между итерациями");
+            _requestedFull = full;
+            _ui.SetStatus(full
+                ? "суммаризация всего контекста запрошена — выполнится между итерациями"
+                : "компакция запрошена — выполнится между итерациями");
             return;
         }
 
-        var effective = await _effectiveSize();
-        var keepRatio = ParseKeepRatio(AppSettings.Get().CompactKeepRatio);
-        if (nextPromptTokens is null)
+        var segmentStart = _conversation.Count > 0 && _conversation[0].Role == ChatRole.System ? 1 : 0;
+        int boundary;
+        if (full)
         {
-            // Ручная: точный следующий промпт через серверный счётчик (/tokenize).
-            // Сервер недоступен — не блокируем ручное сжатие, граница по chars/4.
-            try
-            {
-                nextPromptTokens = await _countNextTokens(cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception exception)
-            {
-                DiagnosticsLog.Log($"compaction: exact next prompt unavailable: {exception.Message}");
-            }
+            // «Суммаризовать весь контекст»: вся история после system → слои,
+            // в чате остаётся только system-промпт (слои инжектятся в него).
+            // Счётчиков не нужно: граница фиксирована (конец чата).
+            boundary = _conversation.Count;
         }
-        var weights = nextPromptTokens is { } exact
-            ? MessageTokenWeights.Compute(_conversation, exact)
-            : null;
-        var boundary = ContextCompactor.FindCompactionBoundary(_conversation, keepRatio, effective, weights);
-        if (boundary == 0)
+        else
+        {
+            var effective = await _effectiveSize();
+            var keepRatio = ParseKeepRatio(AppSettings.Get().CompactKeepRatio);
+            if (nextPromptTokens is null)
+            {
+                // Ручная: точный следующий промпт через серверный счётчик (/tokenize).
+                // Сервер недоступен — не блокируем ручное сжатие, граница по chars/4.
+                try
+                {
+                    nextPromptTokens = await _countNextTokens(cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception exception)
+                {
+                    DiagnosticsLog.Log($"compaction: exact next prompt unavailable: {exception.Message}");
+                }
+            }
+            var weights = nextPromptTokens is { } exact
+                ? MessageTokenWeights.Compute(_conversation, exact)
+                : null;
+            boundary = ContextCompactor.FindCompactionBoundary(_conversation, keepRatio, effective, weights);
+        }
+        if (boundary <= segmentStart)
         {
             _ui.SetStatus("нечего сжимать");
             DiagnosticsLog.Log($"compaction: nothing to compact ({sw.ElapsedMilliseconds}ms)");
@@ -192,7 +224,7 @@ public sealed class ContextMaintenance
         {
             _chat.Transition(ChatState.Compacting);
             _ui.SetGenerating(true);
-            _ui.SetStatus("сжатие контекста...");
+            _ui.SetStatus(full ? "суммаризация всего контекста..." : "сжатие контекста...");
         }
         try
         {
@@ -204,7 +236,7 @@ public sealed class ContextMaintenance
             // Обе ветки — конвейер слоёв L1/L2/L3 (per-session, sessions/<id>/layers.json).
             // main — полный режим (валидации → факты в memories/ + diary); не-main — lite (ядро
             // ротации, без валидаций: горизонт задач короче, лёгкие потери допустимы).
-            await CompactLayersAsync(boundary, isMain: _currentSessionId() == MainAgent.SessionId, cancellationToken);
+            await CompactLayersAsync(boundary, full, isMain: _currentSessionId() == MainAgent.SessionId, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -241,7 +273,7 @@ public sealed class ContextMaintenance
     /// + diary); не-main — lite (без валидаций/фактов/diary: горизонт задач короче, лёгкие потери
     /// допустимы). Слои инжектятся в системный промпт сессии (см. MainViewModel.ResolveSystemPrompt).
     /// </summary>
-    private async Task CompactLayersAsync(int boundary, bool isMain, CancellationToken cancellationToken)
+    private async Task CompactLayersAsync(int boundary, bool full, bool isMain, CancellationToken cancellationToken)
     {
         _surfacer.Clear(); // всплывшие воспоминания выпадают из контекста на суммаризации
         var segmentStart = _conversation.Count > 0 && _conversation[0].Role == ChatRole.System ? 1 : 0;
@@ -292,9 +324,14 @@ public sealed class ContextMaintenance
 
         // Статус репортит реально СОХРАНЁННЫЕ факты (кап Take(MaxFacts)), а не всё,
         // что модель вернула: раньше +{Facts.Count} завышал число при переполнении капа.
+        // Полный режим: весь контекст ушёл в слои, чат очищен (остался system).
         _ui.SetStatus(isMain
-            ? $"контекст сжат: {boundary} сообщ. → L3, +{savedFacts} в память"
-            : $"контекст сжат: {boundary} сообщ. → слои (L3)");
+            ? (full
+                ? $"контекст суммаризован: {boundary} сообщ. → слои, +{savedFacts} в память"
+                : $"контекст сжат: {boundary} сообщ. → L3, +{savedFacts} в память")
+            : (full
+                ? $"контекст суммаризован: {boundary} сообщ. → слои (L3)"
+                : $"контекст сжат: {boundary} сообщ. → слои (L3)"));
     }
 
     /// <summary>Store слоёв сессии: main — общий (разделён с InjectedIdentity), не-main — per-session.</summary>

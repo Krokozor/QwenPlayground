@@ -180,6 +180,95 @@ public sealed class ContextMaintenanceTests : IDisposable
             maintenance.ForceCompactAsync(cts.Token));
     }
 
+    // ── «Суммаризовать весь контекст» (full-режим): весь чат → слои, лог остаётся пустым ──
+
+    [Fact]
+    public async Task CompactAll_EmptyLog_ReportsNothingToCompress()
+    {
+        var maintenance = Create();
+
+        await maintenance.CompactAllFromUiAsync();
+
+        Assert.Contains("нечего сжимать", _statuses);
+        Assert.Equal(ChatState.Idle, _chat.Current);
+    }
+
+    [Fact]
+    public async Task CompactAllFromIdle_WipesWholeLog_OnlyLayersRemain()
+    {
+        Fill(12);
+        Persist();
+        var calls = 0;
+        var maintenance = Create(complete: (user, system, onChunk, ct) =>
+        {
+            calls++;
+            // Не-main — lite: 1 вызов = суммаризация сегмента → L3.
+            return Task.FromResult<string?>(calls == 1 ? "полное резюме" : null);
+        });
+
+        await maintenance.CompactAllFromUiAsync();
+
+        Assert.StartsWith("контекст суммаризован", _statuses.Last());
+        Assert.Empty(_log);                  // весь лог (без system) удалён
+        Assert.Equal(ChatState.Idle, _chat.Current);
+        Assert.False(_generating);
+    }
+
+    [Fact]
+    public async Task CompactAll_KeepsSystemMessage()
+    {
+        _log.Add(new ChatMessage { Role = ChatRole.System, Content = "система" });
+        Fill(6);
+        Persist();
+        var maintenance = Create(complete: (user, system, onChunk, ct) =>
+            Task.FromResult<string?>("полное резюме"));
+
+        await maintenance.CompactAllFromUiAsync();
+
+        Assert.Single(_log);                  // остался только system
+        Assert.Equal(ChatRole.System, _log[0].Role);
+        Assert.StartsWith("контекст суммаризован", _statuses.Last());
+    }
+
+    [Fact]
+    public async Task CompactAllRequestDuringGenerating_IsQueuedWithFullMode()
+    {
+        Fill(12);
+        Persist();
+        var maintenance = Create();
+        _chat.Transition(ChatState.Generating);
+
+        await maintenance.CompactAllFromUiAsync();
+
+        Assert.Contains("суммаризация всего контекста запрошена", _statuses.Last());
+        Assert.Equal(12, _log.Count);         // ничего не сжималось
+        Assert.Equal(ChatState.Generating, _chat.Current);
+    }
+
+    [Fact]
+    public async Task QueuedCompactAll_ExecutesFullOnBudgetCheck()
+    {
+        Fill(12);
+        Persist();
+        var calls = 0;
+        var maintenance = Create(
+            complete: (user, system, onChunk, ct) =>
+            {
+                calls++;
+                return Task.FromResult<string?>(calls == 1 ? "полное резюме" : null);
+            },
+            countTokens: ct => Task.FromResult(100)); // влезает: сработает только _requested
+
+        _chat.Transition(ChatState.Generating);
+        await maintenance.CompactAllFromUiAsync();   // полный режим в очередь
+
+        await maintenance.EnsureBudgetAsync(CancellationToken.None);
+
+        Assert.StartsWith("контекст суммаризован", _statuses.Last());
+        Assert.Empty(_log);                          // весь лог удалён (full, а не partial)
+        Assert.Equal(ChatState.Generating, _chat.Current);
+    }
+
     public void Dispose()
     {
         try

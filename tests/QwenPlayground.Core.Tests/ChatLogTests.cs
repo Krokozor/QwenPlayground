@@ -139,7 +139,7 @@ public sealed class ChatLogTests
 
         log.TrimCompactedPrefix(0);  // <= systemEnd
         log.TrimCompactedPrefix(1);  // == systemEnd
-        log.TrimCompactedPrefix(99); // >= count
+        log.TrimCompactedPrefix(99); // > count (== count теперь валиден: полный режим)
 
         Assert.Equal(2, log.Count);
         Assert.Equal(0, fired);
