@@ -44,6 +44,22 @@ public sealed class MessageMetaStore
         return Directory.Exists(dir) ? Directory.GetFiles(dir) : Array.Empty<string>();
     }
 
+    /// <summary>
+    /// Мультимодальный (картинка) артефакт? Только такие файлы отправляются в multimodal_data.
+    /// Не-картинки (txt/glb/obj/stl/...) тоже могут быть артефактами, но их надо анонсировать
+    /// как файлы/пути, а не слать как image — иначе vision-сервер падает с "image could not be read".
+    /// </summary>
+    public static bool IsImageArtifact(string path)
+    {
+        var ext = Path.GetExtension(path);
+        return ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".webp", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".gif", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Копирует файл в папку артефактов сообщения. Возвращает путь к копии.</summary>
     public string AddArtifact(int msgId, string sourcePath)
     {

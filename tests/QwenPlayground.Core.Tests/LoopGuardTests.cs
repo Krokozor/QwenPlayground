@@ -5,9 +5,10 @@ using QwenPlayground.Core.Chat;
 namespace QwenPlayground.Core.Tests;
 
 /// <summary>
-/// Loop-guard (2026-11-05): хеш распарсенного тул-вызова — основа дедупликации
-/// в пределах хода (AgentLoop). Повторный вызов с тем же именем и аргументами
-/// должен давать тот же хеш — независимо от порядка ключей в JSON.
+/// Loop-guard (2026-11-05, область v3 2026-11-12): хеш распарсенного тул-вызова —
+/// основа дедупликации в пределах ОДНОГО сообщения (AgentLoop создаёт свежий seen-набор
+/// на каждое сообщение). Повторный вызов с тем же именем и аргументами должен давать
+/// тот же хеш — независимо от порядка ключей в JSON.
 /// </summary>
 public class LoopGuardTests
 {
@@ -67,14 +68,18 @@ public class LoopGuardTests
     }
 
     [Fact]
-    public void RemoveDuplicates_AcrossTurn_SecondMessageCut()
+    public void RemoveDuplicates_DifferentMessages_NewSetPerMessage_SecondMessageKept()
     {
         var a = Call("read_file", "path", "x");
-        var seen = new HashSet<string>();
-        LoopGuard.RemoveDuplicates(new[] { a }, seen);
-        // «Другое сообщение» того же хода с идентичным вызовом — вырезается.
+        // v3 (2026-11-12): AgentLoop создаёт свежий набор на каждое сообщение —
+        // идентичный вызов в «другом сообщении» НЕ дубликат (легитимный повтор,
+        // например kill + restart того же shell-вызова). Per-turn набор вырезал его
+        // и цикл мог завершиться молча — инцидент 2026-11-12.
+        LoopGuard.RemoveDuplicates(new[] { a }, new HashSet<string>());
         var a2 = Call("read_file", "path", "x");
-        Assert.Null(LoopGuard.RemoveDuplicates(new[] { a2 }, seen));
+        var second = LoopGuard.RemoveDuplicates(new[] { a2 }, new HashSet<string>());
+        Assert.NotNull(second);
+        Assert.Same(a2, second![0]);
     }
 
     [Fact]

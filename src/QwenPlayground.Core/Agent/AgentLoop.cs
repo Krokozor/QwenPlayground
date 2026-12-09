@@ -54,6 +54,8 @@ public sealed class AgentLoop
         var maxIterations = request.MaxIterations ?? settings.MaxIterations;
         var sanityCheckInterval = request.SanityCheckInterval ?? settings.SanityCheckInterval;
         var reasoningEffort = request.ReasoningEffort ?? settings.ReasoningEffort;
+        // Формат чата (Qwen3.8 / Qwen4) — из настройки, фиксируется на ход (как reasoningEffort).
+        var chatFormat = ChatFormat.FromName(settings.ChatFormat);
 
         // Локали повторяют прежнюю сигнатуру: тело цикла не менялось при переходе
         // на параметр-объект (AgentLoopRequest) — только точка входа.
@@ -85,21 +87,24 @@ public sealed class AgentLoop
 
         var bound = maxIterations > 0 ? maxIterations : int.MaxValue;
         DiagnosticsLog.Log($"AgentLoop: begin (maxIterations={maxIterations}, endpoint={endpoint})");
-        // Loop-guard (дизайн владельца, v2 2026-11-06): хеш-дедупликация тул-вызовов.
-        // Дубликаты вырезаются из assistant-сообщения ДО попадания в разговор
-        // (ApplyLoopGuard → LoopGuard.RemoveDuplicates) — в контекст они не попадают
-        // вовсе: нет маркеров, нет грязного вывода, нет tool-сообщений (каждый
-        // оставшийся вызов имеет ровно один ответ — шаблон well-formed). Область:
-        // внутри сообщения + весь ход (seen-набор per-turn). Вырезано что-то —
-        // nag в state-блоке на следующей итерации (один раз).
-        var seenCallHashes = new HashSet<string>();
+        // Loop-guard (дизайн владельца, v2 2026-11-06, область сужена в v3 2026-11-12):
+        // хеш-дедупликация тул-вызовов. Дубликаты вырезаются из assistant-сообщения ДО
+        // попадания в разговор (ApplyLoopGuard → LoopGuard.RemoveDuplicates) — в контекст
+        // они не попадают вовсе: нет маркеров, нет грязного вывода, нет tool-сообщений
+        // (каждый оставшийся вызов имеет ровно один ответ — шаблон well-formed).
+        // Область: строго внутри ОДНОГО сообщения (seen-набор создаётся свежим на каждое
+        // сообщение). Повтор того же вызова в ДРУГОМ сообщении — легитимный сценарий
+        // (убил процесс и перезапустил тот же shell-вызов) — per-turn набор вырезал такие
+        // вызовы, а если вырезанный был единственным, цикл завершался молча: nag не
+        // доставлялся, модель и владелец видели «ответ без действия» (инцидент 2026-11-12,
+        // сессия 68992f38: shell --debug-lights вырезан как дубль вызова 18 минут назад).
         var loopGuardCuts = 0;
         var loopGuardNagPending = false;
-        // v2: вырезает дубликаты из списка вызовов сообщения; вырезано что-то —
-        // счётчик + nag на следующей итерации.
+        // v3: вырезает дубликаты В ПРЕДЕЛАХ списка вызовов одного сообщения; вырезано
+        // что-то — счётчик + nag на следующей итерации.
         void ApplyLoopGuard(ref IReadOnlyList<ToolCall>? calls, int iterationNumber)
         {
-            var filtered = LoopGuard.RemoveDuplicates(calls, seenCallHashes);
+            var filtered = LoopGuard.RemoveDuplicates(calls, new HashSet<string>());
             if (ReferenceEquals(filtered, calls))
             {
                 return;
@@ -192,19 +197,19 @@ public sealed class AgentLoop
                 }
                 prompt = QwenChatTemplate.Render(
                              messages.GetRange(0, messages.Count - 1),
-                             definitions, addGenerationPrompt: true, reasoningEffort: reasoningEffort, stateBlock: stateBlock)
-                         .Prompt + continued.ToRawOutput();
+                             definitions, addGenerationPrompt: true, reasoningEffort: reasoningEffort, stateBlock: stateBlock, format: chatFormat)
+                         .Prompt + continued.ToRawOutput(chatFormat);
             }
             else
             {
                 var renderResult = QwenChatTemplate.Render(messages, definitions,
                     addGenerationPrompt: true, reasoningEffort: reasoningEffort, stateBlock: stateBlock,
-                    mediaMarker: multimodal?.MediaMarker, artifactsProvider: multimodal?.ArtifactsProvider);
+                    mediaMarker: multimodal?.MediaMarker, artifactsProvider: multimodal?.ArtifactsProvider, format: chatFormat);
                 prompt = renderResult.Prompt;
                 multimodalData = renderResult.MultimodalData;
             }
 
-            var raw = new StringBuilder(continued?.ToRawOutput() ?? string.Empty);
+            var raw = new StringBuilder(continued?.ToRawOutput(chatFormat) ?? string.Empty);
             DiagnosticsLog.Log($"AgentLoop: iteration {iteration + 1}: render done ({prompt.Length} chars), stream begin");
             // «Диагностика»: слот используется этой сессией (владелец для метки «застыл»;
             // фаза 3, план 2026-09-28 — раньше запись была в клиенте, который не знает
@@ -240,17 +245,26 @@ public sealed class AgentLoop
                     $"Ответ модели в итерации {iteration + 1} оборвался: сервер закрыл стрим без stop-маркера (крах/таймаут/перезапуск llama.cpp). Накоплено {raw.Length} символов — ответ, вероятно, неполный.");
             }
 
-            var message = continued ?? QwenOutputParser.ParseAssistant(raw.ToString());
+            // Qwen4: llama.cpp стрипает спец-токены (</think>/<tool_call>/…) из content/стрима;
+            // парсим восстановленный raw из output token-ids. Qwen3.8/fallback — accumulated raw.
+            // ВАЖНО: для continued (продолжение) raw уже содержит prefill+accumulated — не трогаем.
+            string rawModelText;
+            try { rawModelText = (continued is null ? await client.GetLastRawTextAsync(cancellationToken) : null) ?? string.Empty; }
+            catch { rawModelText = string.Empty; }
+            var parseInput = continued is not null ? raw.ToString() : (rawModelText.Length > 0 ? rawModelText : raw.ToString());
+            DiagnosticsLog.Log($"AgentLoop: iteration {iteration + 1}: parseInput ({parseInput.Length} chars): {parseInput[..Math.Min(500, parseInput.Length)]}...");
+            var message = continued ?? QwenOutputParser.ParseAssistant(parseInput, chatFormat);
             // Префилл не входит в ответ модели — снапшот пришиваем явно: блок, который
             // модель видела в начале мысли, тот же сохраняется с сообщением.
             if (stateBlock is not null)
             {
                 message.StateBlock = stateBlock;
             }
-            TrafficLog.Log(prompt, raw.ToString());
+            // TrafficLog: для continued — raw (prefill+accumulated), для нового — parseInput (rawModelText или raw).
+            TrafficLog.Log(prompt, continued is not null ? raw.ToString() : parseInput);
             if (continued is not null)
             {
-                var reparsed = QwenOutputParser.ParseAssistant(raw.ToString());
+                var reparsed = QwenOutputParser.ParseAssistant(raw.ToString(), chatFormat);   // continued: prefill + accumulated
                 continued.Reasoning = reparsed.Reasoning;
                 continued.Content = reparsed.Content;
                 // Loop-guard v2: дубликаты вырезаем из репарсенного списка (сообщение
@@ -282,9 +296,10 @@ public sealed class AgentLoop
             message.Generation = new GenerationInfo
             {
                 Prompt = AppSettings.Get().SaveGenerationPrompts ? prompt : string.Empty,
-                RawOutput = raw.ToString(),
+                RawOutput = continued is not null ? raw.ToString() : parseInput,
                 PromptTokens = promptTokens,
                 CompletionTokens = client.LastUsage?.CompletionTokens,
+                MaxTokens = generation.MaxTokens,
                 StreamAborted = streamAborted
             };
             yield return new AssistantMessageEvent(message);
@@ -373,6 +388,38 @@ public sealed class AgentLoop
                 {
                     await execution.Tool.FinalizeAsync(toolContext, toolMessage.Id, cancellationToken);
                 }
+                // Авто-прикрепление файлов (динамические тулы MCP/QCP, у которых нет
+                // AgentTool/FinalizeAsync): рендеры/бинари прикрепляем к tool-сообщению,
+                // чтобы модель видела их в следующем рендере (как скриншоты browser).
+                if (execution.AttachmentPaths is { Count: > 0 } paths && sessionDir is not null)
+                {
+                    try
+                    {
+                        var metaStore = new QwenPlayground.Core.Sessions.MessageMetaStore(sessionDir);
+                        foreach (var p in paths)
+                        {
+                            if (!System.IO.File.Exists(p))
+                                continue;
+                            if (MessageMetaStore.IsImageArtifact(p))
+                            {
+                                // Картинка → multimodal_data (модель увидит её визуально).
+                                metaStore.AddArtifact(toolMessage.Id, p);
+                            }
+                            else
+                            {
+                                // Не-картинка (txt/glb/obj/stl/...): нельзя слать в multimodal_data —
+                                // vision-сервер упадёт ("image could not be read"). Путь уже на диске;
+                                // делаем его явным в тексте, чтобы модель могла прочитать файл тулом.
+                                if (!toolMessage.Content.Contains(p, StringComparison.Ordinal))
+                                    toolMessage.Content += $"\n<attachment path=\"{p}\">";
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Non-critical: если прикрепление не удалось, в тексте есть пути.
+                    }
+                }
                 // Автокаппинг: большой tool-вывод → полный в attachments/ сообщения, в
                 // сообщении остаётся превью + <attachment>. Контекст не раздувается, данные
                 // не теряются (read_file чтобы увидеть весь вывод). read_file не каппим:
@@ -380,7 +427,10 @@ public sealed class AgentLoop
                 CapToolOutput(toolMessage, execution.Text, sessionDir, call.Name);
                 yield return new ToolCallFinishedEvent(call.Name, toolMessage.Content, toolMessage);
 
-                if (call.Name == "sanity_check")
+                // Мелкая починка (B): сбрасываем счётчик самопроверки только если sanity_check
+                // действительно выполнился (не `Error:` от ToolRegistry — не разрешён/не найден/сбой).
+                if (call.Name == "sanity_check"
+                    && !execution.Text.StartsWith("Error:", StringComparison.Ordinal))
                 {
                     iterationsSinceSanity = 0;
                 }
